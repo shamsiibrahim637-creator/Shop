@@ -2610,8 +2610,7 @@ function attachBillsListener(){
 }
 
 // ---- Keep only the last 15 days of bills ----
-// Bills older than 15 days are removed automatically, but ONLY when they are fully paid.
-// A bill that still has money due is never removed, so no customer balance is lost.
+// Bills older than 15 days are removed automatically, paid or unpaid.
 const KEEP_BILL_DAYS = 15;
 let purging = false;
 function billDateMs(b){
@@ -2622,7 +2621,7 @@ function billDateMs(b){
 async function purgeOldBills(){
   if (purging || billSaving) return;
   const cutoff = Date.now() - KEEP_BILL_DAYS * 24 * 60 * 60 * 1000;
-  const isOld = (b) => billDateMs(b) > 0 && billDateMs(b) < cutoff && (!!b.paid || billBalance(b) <= 0);
+  const isOld = (b) => billDateMs(b) > 0 && billDateMs(b) < cutoff;
   if (!bills.some(isOld)) return;
   purging = true; billSaving = true;
   try {
