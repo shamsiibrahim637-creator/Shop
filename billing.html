@@ -2605,7 +2605,35 @@ function attachBillsListener(){
     bills = value ? JSON.parse(value) : [];
     noteKnownPhotoKeys(bills);
     renderBillsList();
+    purgeOldBills();
   });
+}
+
+// ---- Keep only the last 15 days of bills ----
+// Bills older than 15 days are removed automatically, but ONLY when they are fully paid.
+// A bill that still has money due is never removed, so no customer balance is lost.
+const KEEP_BILL_DAYS = 15;
+let purging = false;
+function billDateMs(b){
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(b.date || ''));
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
+  return Number(b.id) || 0;
+}
+async function purgeOldBills(){
+  if (purging || billSaving) return;
+  const cutoff = Date.now() - KEEP_BILL_DAYS * 24 * 60 * 60 * 1000;
+  const isOld = (b) => billDateMs(b) > 0 && billDateMs(b) < cutoff && (!!b.paid || billBalance(b) <= 0);
+  if (!bills.some(isOld)) return;
+  purging = true; billSaving = true;
+  try {
+    const latest = await freshBills();
+    const keep = latest.filter(b => !isOld(b));
+    if (keep.length === latest.length) return;
+    await storage.set('all-bills', JSON.stringify(keep));
+    bills = keep;
+    renderBillsList();
+  } catch (e) { console.error('Auto-clean failed', e); }
+  finally { billSaving = false; purging = false; }
 }
 
 // ---- Saved customers (name/phone/address) ----
