@@ -1703,6 +1703,7 @@ async function convertOtherCatalogues(){
 }
 
 // ---- 📣 Advertising image: product photo + model + sizes/MRP + "X% OFF ON MRP" ----
+const AD_TAGLINE = 'PRICE KAM QUALITY PREMIUM'; // shown on every ad image
 let adShopInfo = null; // shop name / phone from the Billing app's settings (read once)
 async function getAdShopInfo(){
   if (adShopInfo) return adShopInfo;
@@ -1797,7 +1798,8 @@ async function buildAdImage(item, pct, shop){
   // bottom offer bar
   ctx.fillStyle = GOLD; ctx.fillRect(18, barY, W - 36, barH);
   ctx.fillStyle = DARK; const offerText = 'FLAT ' + pct + '% OFF ON MRP';
-  adFitText(ctx, offerText, W - 120, 66, 'bold'); ctx.fillText(offerText, W / 2, barY + barH / 2);
+  adFitText(ctx, offerText, W - 120, 60, 'bold'); ctx.fillText(offerText, W / 2, barY + barH * 0.4);
+  adFitText(ctx, AD_TAGLINE, W - 120, 32, 'bold'); ctx.fillText(AD_TAGLINE, W / 2, barY + barH * 0.78);
   if (shop.phone){ ctx.fillStyle = '#ffffff'; ctx.font = 'bold 34px Arial, sans-serif'; ctx.fillText('Call / WhatsApp: ' + shop.phone, W / 2, barY + barH + phoneH / 2); }
   return c;
 }
@@ -2003,7 +2005,7 @@ async function buildAdImagePremium(item, pct, shop, sizeChoice){
   ctx.fillStyle = '#ffffff'; ctx.font = 'bold 30px Arial, sans-serif'; ctx.fillText('MODEL NO.', lx + lw2 / 2, y + 32);
   adGoldText(ctx, item.name.toUpperCase(), lx + lw2 / 2, y + 86, 62, '900 {s}px Arial, sans-serif', lw2 - 30);
   y += 146;
-  const spaceLeft = H - 24 - (shop.phone ? 56 : 0) - y;
+  const spaceLeft = H - 110 - y;
   if (one){
     const bh = Math.min(128, (spaceLeft - 18) / 2);
     adInfoBox(ctx, lx, y, lw2, bh);
@@ -2029,10 +2031,12 @@ async function buildAdImagePremium(item, pct, shop, sizeChoice){
     });
   }
   // phone strip
+  ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(0, H - 100, W, 100);
+  ctx.fillStyle = '#f0c43f'; ctx.font = 'bold 38px Arial, sans-serif';
+  ctx.fillText(AD_TAGLINE, W / 2, shop.phone ? H - 70 : H - 50);
   if (shop.phone){
-    ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(0, H - 60, W, 60);
-    ctx.fillStyle = '#f0c43f'; ctx.font = 'bold 32px Arial, sans-serif';
-    ctx.fillText('Call / WhatsApp: ' + shop.phone, W / 2, H - 29);
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 30px Arial, sans-serif';
+    ctx.fillText('Call / WhatsApp: ' + shop.phone, W / 2, H - 28);
   }
   return c;
 }
