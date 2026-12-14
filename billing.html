@@ -1093,6 +1093,11 @@ window.__switchView = function(){};
       <input type="text" id="transport-input" placeholder="e.g. Blue Dart, VRL, self pickup...">
     </div>
 
+    <div class="field" style="margin-top:10px;">
+      <label>Notes (optional)</label>
+      <textarea id="notes-input" rows="2" placeholder="Any extra note for this bill..." style="width:100%; box-sizing:border-box;"></textarea>
+    </div>
+
     <!-- Grand total is always rounded to the nearest rupee (no option needed) -->
     <input type="checkbox" id="round-off-input" checked style="display:none;">
 
@@ -1255,6 +1260,7 @@ const gstPercentInput = document.getElementById('gst-percent-input');
 const packingAutoInput = document.getElementById('packing-auto-input');
 const packingOverrideInput = document.getElementById('packing-override-input');
 const transportInput = document.getElementById('transport-input');
+const notesInput = document.getElementById('notes-input');
 forceUppercase(transportInput);
 const subtotalDisplay = document.getElementById('subtotal-display');
 const discountLabel = document.getElementById('discount-label');
@@ -2013,6 +2019,7 @@ function resetBillForm(nextInvoiceNoValue){
   packingOverrideInput.value = 0;
   packingOverrideInput.disabled = true;
   transportInput.value = '';
+  notesInput.value = '';
   advanceInput.value = '';
   oldBalanceInput.value = '';
   oldBalanceHint.style.display = 'none';
@@ -2061,6 +2068,7 @@ saveBillBtn.addEventListener('click', async () => {
     gstPercent,
     gstAmount,
     transportName,
+    notes: notesInput.value.trim(),
     total,
     roundOffEnabled,
     roundOff,
@@ -2233,6 +2241,11 @@ function buildBillPDFDoc(bill){
     doc.setFont('helvetica', 'normal');
     y += 6;
   }
+  if (bill.notes && String(bill.notes).trim()){
+    const noteLines = doc.splitTextToSize('Note: ' + String(bill.notes).trim(), pageWidth - 30);
+    doc.text(noteLines, 15, y);
+    y += noteLines.length * 5.5;
+  }
   y += 4;
 
   // Table header (drawn as its own function so it can repeat on new pages)
@@ -2318,7 +2331,7 @@ function buildBillPDFDoc(bill){
   const pdfRoundOff = parseFloat(bill.roundOff) || 0;
   const pdfOld = billOldBalance(bill);
   const pdfPieces = bill.items.reduce((a, it) => a + (Number(it.qty) || 0), 0);
-  if (y + 111 + 26 + (pdfOld > 0 ? 14 : 0) + (pdfAdvance > 0 ? 14 : 0) + (pdfRoundOff ? 6 : 0) + (bill.transportName ? 6 : 0) > bottomLimit){
+  if (y + 111 + 26 + (pdfOld > 0 ? 14 : 0) + (pdfAdvance > 0 ? 14 : 0) + (pdfRoundOff ? 6 : 0) + (bill.transportName ? 6 : 0) + (bill.notes ? 8 : 0) > bottomLimit){
     doc.addPage();
     y = 20;
   }
@@ -2476,7 +2489,7 @@ function buildCurrentDraftBill(){
     customerGstin: customerGstinInput.value.trim().toUpperCase(),
     billMadeBy: billMadeByInput.value.trim(),
     items: currentItems.slice(),
-    subtotal, discountPercent, discountAmount, packingAuto, packing, gstEnabled, gstPercent, gstAmount, transportName, total
+    subtotal, discountPercent, discountAmount, packingAuto, packing, gstEnabled, gstPercent, gstAmount, transportName, notes: notesInput.value.trim(), total
   };
 }
 
@@ -2528,6 +2541,7 @@ function buildEstimateText(bill){
     lines.push(bal < 0 ? '*Excess Paid: ' + r(-bal) + '*' : (bal === 0 ? '*Fully Paid ✅*' : '*Balance Due: ' + r(bal) + '*'));
   }
   if (bill.transportName) lines.push('Transport: ' + bill.transportName);
+  if (bill.notes && String(bill.notes).trim()) lines.push('Note: ' + String(bill.notes).trim());
   lines.push('');
   lines.push('_Transportation/freight charges are not included and will be charged separately._');
   lines.push('*TRANSPORT DAMAGE DISCLAIMER:* _We are not responsible for any damage, breakage, or loss caused during transportation or by the courier/transport service. Customers are requested to check the goods upon delivery. Any transport-related damage must be claimed directly with the respective transport company._');
@@ -2868,6 +2882,7 @@ function renderBillsList(){
       packingOverrideInput.disabled = packingAutoInput.checked;
       packingOverrideInput.value = (bill.packing !== undefined) ? bill.packing : 0;
       transportInput.value = bill.transportName || '';
+      notesInput.value = bill.notes || '';
       advanceInput.value = bill.advance ? bill.advance : '';
       oldBalanceInput.value = billOldBalance(bill) ? bill.oldBalance : '';
       updateOldBalanceHint();
