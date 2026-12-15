@@ -1921,14 +1921,14 @@ async function buildAdImagePremiumWide(item, pct, shop, sizeChoice, im){
     ctx.beginPath(); ctx.moveTo(160, 182); ctx.lineTo(W - 160, 182); ctx.stroke();
     headerBottom = 196;
   }
-  // photo panel across the full width, cropped to fill it (bottom of the photo kept)
+  // photo panel across the full width; the whole photo is fitted inside (never cropped)
   const px = 60, py = headerBottom + 24, pw = W - 120, ph = 480;
   ctx.save(); adRoundRect(ctx, px, py, pw, ph, 22); ctx.clip();
   ctx.fillStyle = '#120c04'; ctx.fillRect(px, py, pw, ph);
   if (im){
-    const sc = Math.max(pw / im.naturalWidth, ph / im.naturalHeight);
+    const sc = Math.min(pw / im.naturalWidth, ph / im.naturalHeight);
     const iw = im.naturalWidth * sc, ih = im.naturalHeight * sc;
-    ctx.drawImage(im, px + (pw - iw) / 2, py + ph - ih, iw, ih);
+    ctx.drawImage(im, px + (pw - iw) / 2, py + (ph - ih) / 2, iw, ih);
   }
   ctx.restore();
   ctx.save(); adRoundRect(ctx, px, py, pw, ph, 22); ctx.lineWidth = 6; ctx.strokeStyle = adGoldGradient(ctx, py, py + ph); ctx.stroke(); ctx.restore();
