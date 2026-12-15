@@ -2341,9 +2341,14 @@ function buildBillPDFDoc(bill){
     doc.setTextColor(0, 0, 0);
     doc.text(String(item.rate), 158, y+14);
     if (item.special && item.mrp){
-      doc.setFontSize(7);
+      // Discount line under the product name: discount given and rupees off per piece
+      const offPerPc = Math.round((Number(item.mrp) - Number(item.rate)) * 100) / 100;
+      const baseY = y + 9 + nameLines.length * 4.4 + ((item.tagColor && item.catalogue) ? 3.8 : 0);
+      doc.setFontSize(7.5);
+      doc.setFont('helvetica', 'bold');
       doc.setTextColor(140,95,20);
-      doc.text('MRP ' + item.mrp + ' | ' + (item.note || 'special rate'), 158, y+20);
+      doc.text((item.note || 'Special rate').replace(' MRP', '') + ' | MRP ' + item.mrp + ' | Rs. ' + offPerPc + ' off/pc', 50, baseY);
+      doc.setFont('helvetica', 'normal');
       doc.setTextColor(0,0,0);
       doc.setFontSize(10);
     }
