@@ -1902,6 +1902,84 @@ function adGoldPill(ctx, x, y, w, h, text, size){
   ctx.fillStyle = '#111'; adFitText(ctx, text, w - 24, size, 'bold'); ctx.fillText(text, x + w / 2, y + h / 2 + 2);
   ctx.restore();
 }
+// Wide layout for photos with several trophies: the photo fills the full width
+// at the top, and the model and sizes sit in a table below it.
+async function buildAdImagePremiumWide(item, pct, shop, sizeChoice, im){
+  const W = 1080, H = 1080;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const bg = ctx.createRadialGradient(W * 0.6, H * 0.35, 60, W * 0.5, H * 0.45, W * 0.85);
+  bg.addColorStop(0, '#4a3410'); bg.addColorStop(0.45, '#1e1406'); bg.addColorStop(1, '#050403');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  // header: crown + shop name
+  let headerBottom = 70;
+  if (shop.name){
+    adCrown(ctx, W / 2, 52, 74);
+    adGoldText(ctx, shop.name.toUpperCase(), W / 2, 132, 82, 'bold {s}px Georgia, "Times New Roman", serif', W - 120);
+    ctx.strokeStyle = adGoldGradient(ctx, 170, 176); ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(160, 182); ctx.lineTo(W - 160, 182); ctx.stroke();
+    headerBottom = 196;
+  }
+  // photo panel across the full width, cropped to fill it (bottom of the photo kept)
+  const px = 60, py = headerBottom + 24, pw = W - 120, ph = 480;
+  ctx.save(); adRoundRect(ctx, px, py, pw, ph, 22); ctx.clip();
+  ctx.fillStyle = '#120c04'; ctx.fillRect(px, py, pw, ph);
+  if (im){
+    const sc = Math.max(pw / im.naturalWidth, ph / im.naturalHeight);
+    const iw = im.naturalWidth * sc, ih = im.naturalHeight * sc;
+    ctx.drawImage(im, px + (pw - iw) / 2, py + ph - ih, iw, ih);
+  }
+  ctx.restore();
+  ctx.save(); adRoundRect(ctx, px, py, pw, ph, 22); ctx.lineWidth = 6; ctx.strokeStyle = adGoldGradient(ctx, py, py + ph); ctx.stroke(); ctx.restore();
+  // offer badge on the photo's left side
+  const bx = px + 160, by = py + 170, br = 150;
+  ctx.save(); ctx.shadowColor = 'rgba(255,200,80,0.55)'; ctx.shadowBlur = 40;
+  ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fillStyle = adGoldGradient(ctx, by - br, by + br); ctx.fill(); ctx.restore();
+  ctx.beginPath(); ctx.arc(bx, by, br - 16, 0, Math.PI * 2); ctx.fillStyle = '#0a0a0a'; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = '#8a6a1a'; ctx.stroke();
+  adGoldText(ctx, pct + '%', bx, by - 52, 116, '900 {s}px Arial, sans-serif', 250);
+  ctx.save(); ctx.font = '900 84px Arial, sans-serif'; ctx.lineWidth = 6; ctx.strokeStyle = '#222'; ctx.strokeText('OFF', bx, by + 36);
+  const wg = ctx.createLinearGradient(0, by, 0, by + 70); wg.addColorStop(0, '#ffffff'); wg.addColorStop(1, '#bdbdbd'); ctx.fillStyle = wg; ctx.fillText('OFF', bx, by + 36); ctx.restore();
+  ctx.save(); ctx.translate(bx, by + 112); ctx.rotate(-0.12);
+  ctx.fillStyle = '#8e0f12'; ctx.beginPath(); ctx.moveTo(-175, -10); ctx.lineTo(-205, 20); ctx.lineTo(-170, 50); ctx.lineTo(-150, 30); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(175, -10); ctx.lineTo(205, 20); ctx.lineTo(170, 50); ctx.lineTo(150, 30); ctx.fill();
+  const rg = ctx.createLinearGradient(0, -36, 0, 36); rg.addColorStop(0, '#ff3b3b'); rg.addColorStop(1, '#b3121a');
+  ctx.fillStyle = rg; adRoundRect(ctx, -170, -36, 340, 72, 10); ctx.fill();
+  ctx.fillStyle = '#ffffff'; ctx.font = '900 48px Arial, sans-serif'; ctx.fillText('ON MRP', 0, 3);
+  ctx.restore();
+  // model box and sizes table below the photo
+  const variations = (item.variations || []).filter(v => !v.outOfStock && (v.code || v.inch || v.price));
+  const one = (sizeChoice === 'all' || !variations.length) ? null : (variations[Number(sizeChoice) || 0] || variations[0]);
+  const rows = one ? [one] : variations.slice(0, 6);
+  const top = py + ph + 24, bottomLimit = H - 110;
+  const rowH = Math.min(56, (bottomLimit - top - 76) / Math.max(1, rows.length));
+  const tableH = 60 + rows.length * rowH;
+  adInfoBox(ctx, 60, top, 300, tableH);
+  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 30px Arial, sans-serif'; ctx.fillText('MODEL NO.', 210, top + 40);
+  adGoldText(ctx, item.name.toUpperCase(), 210, top + tableH * 0.66, 62, '900 {s}px Arial, sans-serif', 260);
+  const tx = 390, tw = W - 60 - tx;
+  adInfoBox(ctx, tx, top, tw, tableH);
+  const cx = [tx + tw * 0.2, tx + tw * 0.5, tx + tw * 0.8];
+  ctx.fillStyle = '#c9c9c9'; ctx.font = 'bold 24px Arial, sans-serif';
+  ctx.fillText('SIZE', cx[0], top + 30); ctx.fillText('INCH', cx[1], top + 30); ctx.fillText('MRP', cx[2], top + 30);
+  rows.forEach((v, k) => {
+    const ry = top + 60 + k * rowH + rowH / 2;
+    ctx.font = 'bold ' + Math.round(rowH * 0.62) + 'px Arial, sans-serif';
+    ctx.fillStyle = '#f0c43f'; ctx.fillText(v.code || '-', cx[0], ry);
+    ctx.fillStyle = '#ffffff'; ctx.fillText(v.inch ? v.inch + '"' : '-', cx[1], ry);
+    ctx.fillStyle = '#f0c43f'; ctx.fillText(v.price ? '₹' + v.price : '-', cx[2], ry);
+  });
+  // bottom strip: tagline and phone
+  ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(0, H - 100, W, 100);
+  ctx.fillStyle = '#f0c43f'; ctx.font = 'bold 38px Arial, sans-serif';
+  ctx.fillText(AD_TAGLINE, W / 2, shop.phone ? H - 70 : H - 50);
+  if (shop.phone){
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 30px Arial, sans-serif';
+    ctx.fillText('Call / WhatsApp: ' + shop.phone, W / 2, H - 28);
+  }
+  return c;
+}
 async function buildAdImagePremium(item, pct, shop, sizeChoice){
   const W = 1080, H = 1080;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
@@ -1941,6 +2019,8 @@ async function buildAdImagePremium(item, pct, shop, sizeChoice){
   // product (cut-out on the counter, or framed photo)
   const im = await adLoadImage(await fetchFullPhoto(currentCatalogueId, item));
   const area = { x: 420, y: headerBottom + 30, w: 540, h: floorY + 60 - (headerBottom + 30) };
+  // Photos that can't be cut out cleanly (several trophies, busy backdrop) use the wide layout
+  if (im && !adCutout(im)) return buildAdImagePremiumWide(item, pct, shop, sizeChoice, im);
   let prodTop = area.y, prodBottom = floorY + 50, isCutout = false;
   if (im){
     const cut = adCutout(im);
