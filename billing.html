@@ -1673,7 +1673,7 @@ function buildProductCard(name, variants){
       const sizeLabel = [v.code, v.inch ? v.inch + '"' : '', v.dim ? '(' + v.dim + ')' : ''].filter(Boolean).join(' ');
       const mrpVal = parseFloat(v.price) || 0;
       const sp = specialRateFor(mrpVal, catName, null);
-      currentItems.push({ name, size: sizeLabel, qty, rate, photo: v.photo || photo || '', catalogue: catName, tagColor, mrp: mrpVal, special: sp !== null && rate === sp });
+      currentItems.push({ name, size: sizeLabel, qty, rate, photo: v.photo || photo || '', catalogue: catName, tagColor, mrp: mrpVal, special: sp !== null && rate === sp, note: specialNoteFor(catName, null) });
       renderBillItems();
       billStatusMsg.textContent = '1 size added to the bill — keep searching to add more items.';
     });
@@ -1776,6 +1776,7 @@ function renderBillItems(){
           <input type="number" class="qty-input" data-idx="${idx}" value="${item.qty}" min="1" style="width:50px; text-align:center; background:var(--navy-2); border:1.5px solid ${item.qty > 1 ? '#ff3b30' : 'var(--brass)'}; color:${item.qty > 1 ? '#ff3b30' : 'var(--cream)'}; border-radius:5px; padding:5px; font-family:Arial,sans-serif; font-weight:800; font-size:13px;">
           pcs = <span style="color:var(--cream);">${money(amount)}</span>
         </p>
+        ${item.special && item.mrp ? `<p style="font-family:Arial,sans-serif; font-size:12px; color:#8a8a8a; margin:4px 0 0;">MRP Rs. ${item.mrp} · ${escapeHtml(item.note || 'special rate')} · you save Rs. ${Math.round((item.mrp - item.rate) * item.qty * 100) / 100}</p>` : ''}
       </div>
       <button type="button" class="remove-item" data-idx="${idx}">✕</button>
     `;
@@ -2339,6 +2340,13 @@ function buildBillPDFDoc(bill){
     doc.text(String(item.qty), 138, y+14);
     doc.setTextColor(0, 0, 0);
     doc.text(String(item.rate), 158, y+14);
+    if (item.special && item.mrp){
+      doc.setFontSize(7);
+      doc.setTextColor(140,95,20);
+      doc.text('MRP ' + item.mrp + ' | ' + (item.note || 'special rate'), 158, y+20);
+      doc.setTextColor(0,0,0);
+      doc.setFontSize(10);
+    }
     doc.text(String(Math.round(amount*100)/100), pageWidth-18, y+14, { align: 'right' });
 
     y += rowH;
@@ -2538,7 +2546,7 @@ function buildEstimateText(bill){
   lines.push('');
   (bill.items || []).forEach((it, idx) => {
     const amt = (parseFloat(it.qty) || 0) * (parseFloat(it.rate) || 0);
-    lines.push((idx + 1) + '. ' + it.name + (it.catalogue && it.tagColor ? ' [' + String(it.catalogue).toUpperCase() + ']' : '') + (it.size ? ' (' + it.size + ')' : '') + ' — ' + it.qty + ' × ' + r(it.rate) + ' = ' + r(amt));
+    lines.push((idx + 1) + '. ' + it.name + (it.catalogue && it.tagColor ? ' [' + String(it.catalogue).toUpperCase() + ']' : '') + (it.size ? ' (' + it.size + ')' : '') + ' — ' + it.qty + ' × ' + r(it.rate) + ' = ' + r(amt) + (it.special && it.mrp ? ' (MRP ' + r(it.mrp) + ', ' + (it.note || 'special rate') + ')' : ''));
   });
   lines.push('');
   lines.push('Subtotal: ' + r(bill.subtotal));
@@ -2811,6 +2819,12 @@ function specialRateFor(mrp, catName, rates){
   if (rule.type === 'fixed') return Math.round(v * 100) / 100;
   return Math.round(mrp * (1 - v / 100) * 100) / 100;
 }
+// Short label for the discount shown on each product, e.g. "50% off MRP" or "Special rate".
+function specialNoteFor(catName, rates){
+  const rule = (rates || currentCustomerRates)[String(catName || '').trim().toLowerCase()];
+  if (!rule) return '';
+  return rule.type === 'fixed' ? 'Special rate' : (Number(rule.value) || 0) + '% off MRP';
+}
 function catalogueCategoryNames(){
   return [...new Set(catalogueProducts.map(p => (p.catalogueName || '').trim()).filter(Boolean))].sort();
 }
@@ -2843,7 +2857,7 @@ function applyCustomerRates(){
   currentItems.forEach(it => {
     if (it.mrp === undefined) return; // typed-in items keep their own rate
     const sp = specialRateFor(it.mrp, it.catalogue, currentCustomerRates);
-    if (sp !== null){ it.rate = sp; it.special = true; }
+    if (sp !== null){ it.rate = sp; it.special = true; it.note = specialNoteFor(it.catalogue, currentCustomerRates); }
     else if (it.special){ it.rate = it.mrp; it.special = false; }
   });
   renderBillItems();
