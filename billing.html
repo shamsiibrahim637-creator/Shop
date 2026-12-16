@@ -999,12 +999,6 @@ window.__switchView = function(){};
       <label>Use a Saved Customer (optional)</label>
       <input type="text" id="customer-picker-search" placeholder="🔍 Search a previous customer by name or phone...">
       <div id="customer-picker-results"></div>
-      <div id="customer-rates-box" style="margin:10px 0; padding:12px; border:1.5px solid var(--brass); border-radius:8px;">
-        <div style="font-weight:800; color:var(--brass-light); font-size:14px; margin-bottom:4px;">💎 Special rates for this customer</div>
-        <p style="font-family:Arial,sans-serif; font-size:12px; color:#8a8a8a; margin:0 0 8px; line-height:1.4;">Catalogue items in these categories are billed at the special rate. The bill discount applies only to the other items.</p>
-        <div id="customer-rates-rows"></div>
-        <button type="button" id="customer-rates-save" class="btn btn-gold btn-full" style="margin-top:6px;">Save special rates for this customer</button>
-      </div>
     </div>
     <div class="row2">
       <div class="field">
@@ -1182,11 +1176,6 @@ let shopSettings = { name: '', phone: '', address: '' };
 let catalogueProducts = []; // [{name, code, inch, price}]
 let bills = []; // [{id, invoiceNo, date, customerName, customerPhone, items:[{name,size,qty,rate}], discount}]
 let currentItems = [];
-// Special rates of the customer on this bill (see the Special rates box)
-let currentCustomerRates = {};
-const ratesRows = document.getElementById('customer-rates-rows');
-const ratesSaveBtn = document.getElementById('customer-rates-save');
-
 let editingBillId = null;
 
 function escapeHtml(str){
@@ -1410,7 +1399,6 @@ function refreshProductCount(){
 }
 function rebuildCatalogueProducts(){
   catalogueProducts = liveProducts;
-  renderRatesEditor();
   refreshProductCount();
   if (productSearch.value.trim() && !productResults.querySelector('.product-result-card')) renderProductResults();
 }
@@ -1660,7 +1648,7 @@ function buildProductCard(name, variants){
     row.innerHTML = `
       <span style="flex:1; min-width:100px; font-weight:700; color:var(--brass-light); font-size:14px;">${escapeHtml(label)}${v.outOfStock ? ' <span style="color:#e0705a; font-size:11px;">(OUT OF STOCK)</span>' : ''}</span>
       <span style="font-size:12px; color:#c9c9c9; font-weight:700;">Rs.</span>
-      <input type="number" class="pr-rate-input" value="${specialRateFor(parseFloat(v.price) || 0, catName, null) ?? (parseFloat(v.price) || 0)}" style="width:64px; text-align:center; background:var(--navy-2); border:1.5px solid var(--brass); color:var(--cream); border-radius:5px; padding:6px; font-weight:800; font-size:13px;">
+      <input type="number" class="pr-rate-input" value="${parseFloat(v.price) || 0}" style="width:64px; text-align:center; background:var(--navy-2); border:1.5px solid var(--brass); color:var(--cream); border-radius:5px; padding:6px; font-weight:800; font-size:13px;">
       <span style="font-size:12px; color:#c9c9c9; font-weight:700;">Qty</span>
       <input type="number" class="pr-qty-input" value="1" min="1" style="width:48px; text-align:center; background:var(--navy-2); border:1.5px solid var(--brass); color:var(--cream); border-radius:5px; padding:6px; font-weight:800; font-size:13px;">
       <button type="button" class="pr-add-btn" style="background:var(--brass-light); color:#000; border:none; padding:7px 14px; border-radius:5px; font-weight:800; font-size:12px; cursor:pointer;">+ Add</button>
@@ -1671,9 +1659,7 @@ function buildProductCard(name, variants){
       const qty = Math.max(1, parseInt(qtyInput.value, 10) || 1);
       const rate = parseFloat(rateInput.value) || 0;
       const sizeLabel = [v.code, v.inch ? v.inch + '"' : '', v.dim ? '(' + v.dim + ')' : ''].filter(Boolean).join(' ');
-      const mrpVal = parseFloat(v.price) || 0;
-      const sp = specialRateFor(mrpVal, catName, null);
-      currentItems.push({ name, size: sizeLabel, qty, rate, photo: v.photo || photo || '', catalogue: catName, tagColor, mrp: mrpVal, special: sp !== null && rate === sp, note: specialNoteFor(catName, null) });
+      currentItems.push({ name, size: sizeLabel, qty, rate, photo: v.photo || photo || '', catalogue: catName, tagColor });
       renderBillItems();
       billStatusMsg.textContent = '1 size added to the bill — keep searching to add more items.';
     });
@@ -1776,7 +1762,6 @@ function renderBillItems(){
           <input type="number" class="qty-input" data-idx="${idx}" value="${item.qty}" min="1" style="width:50px; text-align:center; background:var(--navy-2); border:1.5px solid ${item.qty > 1 ? '#ff3b30' : 'var(--brass)'}; color:${item.qty > 1 ? '#ff3b30' : 'var(--cream)'}; border-radius:5px; padding:5px; font-family:Arial,sans-serif; font-weight:800; font-size:13px;">
           pcs = <span style="color:var(--cream);">${money(amount)}</span>
         </p>
-        ${item.special && item.mrp ? `<p style="font-family:Arial,sans-serif; font-size:12px; color:#8a8a8a; margin:4px 0 0;">MRP Rs. ${item.mrp} · ${escapeHtml(item.note || 'special rate')} · you save Rs. ${Math.round((item.mrp - item.rate) * item.qty * 100) / 100}</p>` : ''}
       </div>
       <button type="button" class="remove-item" data-idx="${idx}">✕</button>
     `;
@@ -1817,9 +1802,7 @@ function calculatePacking(amountAfterDiscount){
 function updateTotals(){
   const subtotal = currentItems.reduce((sum, i) => sum + i.qty * i.rate, 0);
   const discountPercent = parseFloat(discountPercentInput.value) || 0;
-  // Items with a special customer rate are not discounted again by the bill discount
-  const discountBase = currentItems.reduce((sum, i) => sum + (i.special ? 0 : i.qty * i.rate), 0);
-  const discountAmount = Math.round(discountBase * (discountPercent / 100) * 100) / 100;
+  const discountAmount = Math.round(subtotal * (discountPercent / 100) * 100) / 100;
   const afterDiscount = Math.max(0, subtotal - discountAmount);
 
   const packingAuto = packingAutoInput.checked;
@@ -2037,8 +2020,6 @@ function resetBillForm(nextInvoiceNoValue){
   packingOverrideInput.disabled = true;
   transportInput.value = '';
   notesInput.value = '';
-  currentCustomerRates = {};
-  renderRatesEditor();
   advanceInput.value = '';
   oldBalanceInput.value = '';
   oldBalanceHint.style.display = 'none';
@@ -2340,18 +2321,6 @@ function buildBillPDFDoc(bill){
     doc.text(String(item.qty), 138, y+14);
     doc.setTextColor(0, 0, 0);
     doc.text(String(item.rate), 158, y+14);
-    if (item.special && item.mrp){
-      // Discount line under the product name: discount given and rupees off per piece
-      const offPerPc = Math.round((Number(item.mrp) - Number(item.rate)) * 100) / 100;
-      const baseY = y + 9 + nameLines.length * 4.4 + ((item.tagColor && item.catalogue) ? 3.8 : 0);
-      doc.setFontSize(7.5);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(140,95,20);
-      doc.text((item.note || 'Special rate').replace(' MRP', '') + ' | MRP ' + item.mrp + ' | Rs. ' + offPerPc + ' off/pc', 50, baseY);
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(0,0,0);
-      doc.setFontSize(10);
-    }
     doc.text(String(Math.round(amount*100)/100), pageWidth-18, y+14, { align: 'right' });
 
     y += rowH;
@@ -2551,7 +2520,7 @@ function buildEstimateText(bill){
   lines.push('');
   (bill.items || []).forEach((it, idx) => {
     const amt = (parseFloat(it.qty) || 0) * (parseFloat(it.rate) || 0);
-    lines.push((idx + 1) + '. ' + it.name + (it.catalogue && it.tagColor ? ' [' + String(it.catalogue).toUpperCase() + ']' : '') + (it.size ? ' (' + it.size + ')' : '') + ' — ' + it.qty + ' × ' + r(it.rate) + ' = ' + r(amt) + (it.special && it.mrp ? ' (MRP ' + r(it.mrp) + ', ' + (it.note || 'special rate') + ')' : ''));
+    lines.push((idx + 1) + '. ' + it.name + (it.catalogue && it.tagColor ? ' [' + String(it.catalogue).toUpperCase() + ']' : '') + (it.size ? ' (' + it.size + ')' : '') + ' — ' + it.qty + ' × ' + r(it.rate) + ' = ' + r(amt));
   });
   lines.push('');
   lines.push('Subtotal: ' + r(bill.subtotal));
@@ -2718,7 +2687,6 @@ function upsertCustomer(list, name, phone, address, updatedAt, gstin){
   };
   const g = newer ? gstin || c.gstin : c.gstin || gstin;
   if (g) list[idx].gstin = g;
-  if (c.rates) list[idx].rates = c.rates; // keep special rates when details are updated
   return true;
 }
 
@@ -2801,9 +2769,6 @@ function renderCustomerPickerResults(){
       customerPhoneInput.value = c.phone;
       customerAddressInput.value = c.address;
       customerGstinInput.value = c.gstin || '';
-      currentCustomerRates = c.rates || {};
-      renderRatesEditor();
-      applyCustomerRates();
       customerPickerSearch.value = '';
       customerPickerResults.innerHTML = '';
       billStatusMsg.textContent = 'Loaded saved details for ' + (c.name || 'this customer') + '.';
@@ -2813,86 +2778,6 @@ function renderCustomerPickerResults(){
   });
 }
 customerPickerSearch.addEventListener('input', renderCustomerPickerResults);
-
-// ---- Special rates per customer, by catalogue category ----
-// A customer's rules are saved on their entry in saved-customers:
-// rates: { "wooden": {type:"percent", value:50}, "medal": {type:"fixed", value:150} }
-function specialRateFor(mrp, catName, rates){
-  const rule = (rates || currentCustomerRates)[String(catName || '').trim().toLowerCase()];
-  if (!rule || rule.value === '' || rule.value == null || !(mrp > 0)) return null;
-  const v = Number(rule.value) || 0;
-  if (rule.type === 'fixed') return Math.round(v * 100) / 100;
-  return Math.round(mrp * (1 - v / 100) * 100) / 100;
-}
-// Short label for the discount shown on each product, e.g. "50% off MRP" or "Special rate".
-function specialNoteFor(catName, rates){
-  const rule = (rates || currentCustomerRates)[String(catName || '').trim().toLowerCase()];
-  if (!rule) return '';
-  return rule.type === 'fixed' ? 'Special rate' : (Number(rule.value) || 0) + '% off MRP';
-}
-function catalogueCategoryNames(){
-  return [...new Set(catalogueProducts.map(p => (p.catalogueName || '').trim()).filter(Boolean))].sort();
-}
-function renderRatesEditor(){
-  const cats = catalogueCategoryNames();
-  ratesRows.innerHTML = '';
-  if (cats.length === 0){
-    ratesRows.innerHTML = '<p style="font-family:Arial,sans-serif; font-size:13px; color:#c9c9c9; margin:0;">Categories appear here once your catalogue products have loaded.</p>';
-    return;
-  }
-  cats.forEach(cat => {
-    const key = cat.toLowerCase();
-    const rule = currentCustomerRates[key] || null;
-    const row = document.createElement('div');
-    row.dataset.cat = key;
-    row.style.cssText = 'display:flex; gap:6px; align-items:center; margin-bottom:6px; flex-wrap:wrap;';
-    row.innerHTML = `
-      <span style="flex:1; min-width:90px; font-weight:800; color:var(--cream); font-size:14px;">${escapeHtml(cat)}</span>
-      <select class="rate-type" style="padding:8px; border-radius:6px; border:1.5px solid var(--line); background:var(--navy); color:var(--cream); font-weight:700;">
-        <option value="percent">% off MRP</option>
-        <option value="fixed">Fixed ₹</option>
-      </select>
-      <input type="number" class="rate-value" min="0" step="any" placeholder="none" value="${rule ? rule.value : ''}" style="width:86px; padding:8px; border-radius:6px; border:1.5px solid var(--line); background:var(--navy); color:var(--cream); font-weight:800; text-align:center;">`;
-    row.querySelector('.rate-type').value = rule ? rule.type : 'percent';
-    ratesRows.appendChild(row);
-  });
-}
-// Re-prices the items on the bill that came from the catalogue, using the current customer's rules.
-function applyCustomerRates(){
-  currentItems.forEach(it => {
-    if (it.mrp === undefined) return; // typed-in items keep their own rate
-    const sp = specialRateFor(it.mrp, it.catalogue, currentCustomerRates);
-    if (sp !== null){ it.rate = sp; it.special = true; it.note = specialNoteFor(it.catalogue, currentCustomerRates); }
-    else if (it.special){ it.rate = it.mrp; it.special = false; }
-  });
-  renderBillItems();
-  updateTotals();
-}
-ratesSaveBtn.addEventListener('click', async () => {
-  const name = customerNameInput.value.trim(), phone = customerPhoneInput.value.trim();
-  if (!name && !phone){ alert('Enter the customer name or phone first.'); return; }
-  if (!customersLoaded){ alert('Saved customers are still loading. Please try again in a moment.'); return; }
-  const rates = {};
-  let bad = false;
-  ratesRows.querySelectorAll('[data-cat]').forEach(row => {
-    const raw = row.querySelector('.rate-value').value.trim();
-    if (raw === '') return;
-    const v = parseFloat(raw);
-    const type = row.querySelector('.rate-type').value;
-    if (!(v >= 0) || (type === 'percent' && v > 99)){ bad = true; return; }
-    rates[row.dataset.cat] = { type, value: v };
-  });
-  if (bad){ alert('Check the rates: a % must be between 0 and 99, and a fixed price cannot be negative.'); return; }
-  upsertCustomer(savedCustomers, name, phone, customerAddressInput.value, Date.now(), customerGstinInput.value);
-  const entry = savedCustomers.find(c => customerKeyOf(c.name, c.phone) === customerKeyOf(name, phone));
-  if (entry){ if (Object.keys(rates).length) entry.rates = rates; else delete entry.rates; }
-  currentCustomerRates = rates;
-  applyCustomerRates();
-  try {
-    await saveCustomersToCloud();
-    billStatusMsg.textContent = 'Special rates saved for ' + (name || phone) + '.';
-  } catch (e) { console.error(e); alert('Could not save the rates. Please try again.'); }
-});
 
 // Live sync: when another phone saves/edits/deletes a bill, this phone's
 // Bill History refreshes automatically, no manual refresh needed.
@@ -2998,9 +2883,6 @@ function renderBillsList(){
       packingOverrideInput.value = (bill.packing !== undefined) ? bill.packing : 0;
       transportInput.value = bill.transportName || '';
       notesInput.value = bill.notes || '';
-      const edCust = savedCustomers.find(c => customerKeyOf(c.name, c.phone) === customerKeyOf(bill.customerName, bill.customerPhone));
-      currentCustomerRates = (edCust && edCust.rates) || {};
-      renderRatesEditor();
       advanceInput.value = bill.advance ? bill.advance : '';
       oldBalanceInput.value = billOldBalance(bill) ? bill.oldBalance : '';
       updateOldBalanceHint();
