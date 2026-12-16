@@ -1066,6 +1066,7 @@ window.__switchView = function(){};
     <div id="no-items-msg" style="font-family:Arial,sans-serif; font-size:14px; color:#8a8a8a; text-align:center; padding:14px;">No items added yet.</div>
 
     <h2 style="margin-top:18px;">💰 Pricing &amp; Charges</h2>
+    <button type="button" id="item-disc-toggle" style="width:100%; padding:10px; margin-bottom:10px; border-radius:8px; border:1.5px solid var(--brass); background:transparent; color:var(--cream); font-weight:800; font-size:13px; cursor:pointer;">Separate discount per product: OFF (tap to turn on)</button>
     <div class="row2">
       <div class="field">
         <label>Discount (%)</label>
@@ -1255,6 +1256,29 @@ forceUppercase(manualName);
 const billItemsList = document.getElementById('bill-items-list');
 const noItemsMsg = document.getElementById('no-items-msg');
 const discountPercentInput = document.getElementById('discount-percent-input');
+
+// ---- Separate discount per product (optional; turned on with the button above the discount box) ----
+// Each bill item may have disc (%). The bill discount is applied only to items without one.
+let perItemDiscountOn = false;
+const itemDiscToggle = document.getElementById('item-disc-toggle');
+function itemLineAmount(i){
+  const gross = (Number(i.qty) || 0) * (Number(i.rate) || 0);
+  const d = Number(i.disc) || 0;
+  return Math.round(gross * (1 - d / 100) * 100) / 100;
+}
+function setPerItemDiscountUI(on){
+  perItemDiscountOn = on;
+  itemDiscToggle.textContent = 'Separate discount per product: ' + (on ? 'ON (tap to turn off)' : 'OFF (tap to turn on)');
+  itemDiscToggle.style.background = on ? 'var(--brass)' : 'transparent';
+  itemDiscToggle.style.color = on ? '#111' : 'var(--cream)';
+}
+function setPerItemDiscount(on){
+  if (!on) currentItems.forEach(i => { i.disc = 0; }); // turning off clears the product discounts
+  setPerItemDiscountUI(on);
+  renderBillItems();
+  updateTotals();
+}
+itemDiscToggle.addEventListener('click', () => setPerItemDiscount(!perItemDiscountOn));
 const gstEnabledInput = document.getElementById('gst-enabled-input');
 const gstPercentInput = document.getElementById('gst-percent-input');
 const packingAutoInput = document.getElementById('packing-auto-input');
@@ -1747,7 +1771,8 @@ function renderBillItems(){
   noItemsMsg.style.display = currentItems.length === 0 ? 'block' : 'none';
 
   currentItems.forEach((item, idx) => {
-    const amount = item.qty * item.rate;
+    const amount = itemLineAmount(item);
+    const discAmt = Math.round(item.qty * item.rate * ((Number(item.disc) || 0) / 100) * 100) / 100;
     const row = document.createElement('div');
     row.className = 'item-row';
     row.innerHTML = `
@@ -1762,6 +1787,11 @@ function renderBillItems(){
           <input type="number" class="qty-input" data-idx="${idx}" value="${item.qty}" min="1" style="width:50px; text-align:center; background:var(--navy-2); border:1.5px solid ${item.qty > 1 ? '#ff3b30' : 'var(--brass)'}; color:${item.qty > 1 ? '#ff3b30' : 'var(--cream)'}; border-radius:5px; padding:5px; font-family:Arial,sans-serif; font-weight:800; font-size:13px;">
           pcs = <span style="color:var(--cream);">${money(amount)}</span>
         </p>
+        ${perItemDiscountOn ? `<p style="font-family:Arial,sans-serif; font-size:13px; margin:6px 0 0; display:flex; align-items:center; gap:6px; flex-wrap:wrap; color:var(--cream);">
+          Disc
+          <input type="number" class="disc-input" data-idx="${idx}" value="${Number(item.disc) || 0}" min="0" max="100" style="width:58px; text-align:center; background:var(--navy-2); border:1.5px solid var(--brass); color:var(--cream); border-radius:5px; padding:5px; font-family:Arial,sans-serif; font-weight:800; font-size:13px;">%
+          ${discAmt > 0 ? `<span style="color:#ff9f0a;">= less ${money(discAmt)}</span>` : ''}
+        </p>` : ''}
       </div>
       <button type="button" class="remove-item" data-idx="${idx}">✕</button>
     `;
@@ -1774,6 +1804,14 @@ function renderBillItems(){
       const val = parseFloat(inp.value) || 0;
       currentItems[idx].rate = val;
       renderBillItems();
+    });
+  });
+  document.querySelectorAll('.disc-input').forEach(inp => {
+    inp.addEventListener('change', () => {
+      const idx = Number(inp.getAttribute('data-idx'));
+      currentItems[idx].disc = Math.min(100, Math.max(0, parseFloat(inp.value) || 0));
+      renderBillItems();
+      updateTotals();
     });
   });
   document.querySelectorAll('.qty-input').forEach(inp => {
@@ -1800,9 +1838,11 @@ function calculatePacking(amountAfterDiscount){
 }
 
 function updateTotals(){
-  const subtotal = currentItems.reduce((sum, i) => sum + i.qty * i.rate, 0);
+  const subtotal = currentItems.reduce((sum, i) => sum + itemLineAmount(i), 0);
   const discountPercent = parseFloat(discountPercentInput.value) || 0;
-  const discountAmount = Math.round(subtotal * (discountPercent / 100) * 100) / 100;
+  // The bill discount applies only to items that have no product discount of their own
+  const discountBase = currentItems.reduce((sum, i) => sum + ((Number(i.disc) || 0) > 0 ? 0 : i.qty * i.rate), 0);
+  const discountAmount = Math.round(discountBase * (discountPercent / 100) * 100) / 100;
   const afterDiscount = Math.max(0, subtotal - discountAmount);
 
   const packingAuto = packingAutoInput.checked;
@@ -2012,6 +2052,7 @@ function resetBillForm(nextInvoiceNoValue){
   customerAddressInput.value = '';
   customerGstinInput.value = '';
   discountPercentInput.value = 50;
+  setPerItemDiscountUI(false);
   gstEnabledInput.checked = false;
   gstPercentInput.value = 0;
   gstPercentInput.disabled = true;
@@ -2286,7 +2327,7 @@ function buildBillPDFDoc(bill){
       doc.setFillColor(245,245,245);
       doc.rect(15, y, pageWidth-30, rowH, 'F');
     }
-    const amount = item.qty * item.rate;
+    const amount = itemLineAmount(item);
 
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
@@ -2321,6 +2362,17 @@ function buildBillPDFDoc(bill){
     doc.text(String(item.qty), 138, y+14);
     doc.setTextColor(0, 0, 0);
     doc.text(String(item.rate), 158, y+14);
+    if ((Number(item.disc) || 0) > 0){
+      // Product discount shown under the rate: percentage and rupees off
+      const offAmt = Math.round(item.qty * item.rate * (Number(item.disc) / 100) * 100) / 100;
+      doc.setFontSize(7.5);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(140,95,20);
+      doc.text('Disc ' + item.disc + '% = less Rs. ' + offAmt, 158, y+20);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(0,0,0);
+      doc.setFontSize(10);
+    }
     doc.text(String(Math.round(amount*100)/100), pageWidth-18, y+14, { align: 'right' });
 
     y += rowH;
@@ -2519,8 +2571,8 @@ function buildEstimateText(bill){
   if (bill.customerGstin) lines.push('Customer GSTIN: ' + bill.customerGstin);
   lines.push('');
   (bill.items || []).forEach((it, idx) => {
-    const amt = (parseFloat(it.qty) || 0) * (parseFloat(it.rate) || 0);
-    lines.push((idx + 1) + '. ' + it.name + (it.catalogue && it.tagColor ? ' [' + String(it.catalogue).toUpperCase() + ']' : '') + (it.size ? ' (' + it.size + ')' : '') + ' — ' + it.qty + ' × ' + r(it.rate) + ' = ' + r(amt));
+    const amt = itemLineAmount(it);
+    lines.push((idx + 1) + '. ' + it.name + (it.catalogue && it.tagColor ? ' [' + String(it.catalogue).toUpperCase() + ']' : '') + (it.size ? ' (' + it.size + ')' : '') + ' — ' + it.qty + ' × ' + r(it.rate) + ' = ' + r(amt) + (Number(it.disc) > 0 ? ' (Disc ' + it.disc + '%)' : ''));
   });
   lines.push('');
   lines.push('Subtotal: ' + r(bill.subtotal));
@@ -2873,6 +2925,7 @@ function renderBillsList(){
       billMadeByInput.value = bill.billMadeBy || '';
       currentItems = bill.items.map(i => ({ ...i }));
       discountPercentInput.value = (bill.discountPercent !== undefined) ? bill.discountPercent : 50;
+      setPerItemDiscountUI((bill.items || []).some(i => (Number(i.disc) || 0) > 0));
       gstEnabledInput.checked = !!bill.gstEnabled;
       gstPercentInput.disabled = !bill.gstEnabled;
       gstPercentInput.value = bill.gstPercent || 0;
