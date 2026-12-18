@@ -1926,9 +1926,11 @@ async function buildAdImagePremiumWide(item, pct, shop, sizeChoice, im){
   ctx.save(); adRoundRect(ctx, px, py, pw, ph, 22); ctx.clip();
   ctx.fillStyle = '#120c04'; ctx.fillRect(px, py, pw, ph);
   if (im){
-    const sc = Math.min(pw / im.naturalWidth, ph / im.naturalHeight);
+    // Photo is made 15% smaller and placed on the right, so the offer badge never covers a trophy
+    const areaX = px + 330, areaW = pw - 330 - 30;
+    const sc = Math.min(areaW / im.naturalWidth, ph / im.naturalHeight) * 0.85;
     const iw = im.naturalWidth * sc, ih = im.naturalHeight * sc;
-    ctx.drawImage(im, px + (pw - iw) / 2, py + (ph - ih) / 2, iw, ih);
+    ctx.drawImage(im, px + pw - 30 - iw, py + (ph - ih) / 2, iw, ih);
   }
   ctx.restore();
   ctx.save(); adRoundRect(ctx, px, py, pw, ph, 22); ctx.lineWidth = 6; ctx.strokeStyle = adGoldGradient(ctx, py, py + ph); ctx.stroke(); ctx.restore();
