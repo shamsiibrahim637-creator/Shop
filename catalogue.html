@@ -1048,6 +1048,7 @@ window.__switchView = function(){};
   <div style="max-width:728px;width:100%;">
     <div style="display:flex; gap:8px;">
       <button id="export-btn" disabled style="flex:3;">Export Catalogue as PDF</button>
+      <button id="print-pdf-btn" disabled title="Print the catalogue PDF" style="flex:1; background:none; border:1.5px solid var(--brass); color:var(--brass-light); border-radius:8px; padding:8px 4px; font-family:Arial,sans-serif; font-weight:800; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:2px;"><span style="font-size:18px;">🖨️</span><span style="font-size:10px;">Print</span></button>
       <button id="export-excel-btn" disabled title="Export as Excel" style="flex:1; background:none; border:1.5px solid var(--brass); color:var(--brass-light); border-radius:8px; padding:8px 4px; font-family:Arial,sans-serif; font-weight:800; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:2px;"><span style="font-size:18px;">📊</span><span style="font-size:10px;">Excel</span></button>
       <button id="export-photos-btn" disabled title="Export all Photos" style="flex:1; background:none; border:1.5px solid var(--brass); color:var(--brass-light); border-radius:8px; padding:8px 4px; font-family:Arial,sans-serif; font-weight:800; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:2px;"><span style="font-size:18px;">📷</span><span style="font-size:10px;">Photos</span></button>
       <button id="export-oos-btn" title="Export Out of Stock List" style="flex:1; background:none; border:1.5px solid #e0705a; color:#e0705a; border-radius:8px; padding:8px 4px; font-family:Arial,sans-serif; font-weight:800; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:2px;"><span style="font-size:18px;">📋</span><span style="font-size:9px; line-height:1.1;">Out of<br>Stock</span></button>
@@ -3937,11 +3938,13 @@ function renderGrid(){
     exportBtn.disabled = true;
     exportExcelBtn.disabled = true;
     exportPhotosBtn.disabled = true;
+    document.getElementById('print-pdf-btn').disabled = true;
   } else {
     emptyState.style.display = 'none';
     exportBtn.disabled = false;
     exportExcelBtn.disabled = false;
     exportPhotosBtn.disabled = false;
+    document.getElementById('print-pdf-btn').disabled = false;
   }
 
   const query = itemSearchBox.value.trim().toLowerCase();
@@ -4177,8 +4180,25 @@ function escapeHtml(str){
 }
 
 let pdfToDrive = null;
+let pdfToPrint = false; // set by the Print button: the same PDF is sent to the printer instead of Downloads
+// Opens the print dialog for a PDF blob (hidden frame, so the catalogue page stays where it is)
+function printPdfBlob(blob){
+  const url = URL.createObjectURL(blob);
+  const frame = document.createElement('iframe');
+  frame.style.cssText = 'position:fixed; right:0; bottom:0; width:1px; height:1px; border:0; opacity:0;';
+  frame.onload = () => {
+    try { frame.contentWindow.focus(); frame.contentWindow.print(); }
+    catch (e) { window.open(url, '_blank'); }
+    setTimeout(() => { frame.remove(); URL.revokeObjectURL(url); }, 120000);
+  };
+  frame.src = url;
+  document.body.appendChild(frame);
+}
+const printPdfBtn = document.getElementById('print-pdf-btn');
+printPdfBtn.addEventListener('click', () => { pdfToPrint = true; exportBtn.click(); });
 exportBtn.addEventListener('click', async () => {
   const driveJob = pdfToDrive; pdfToDrive = null; // set when the PDF is going to Google Drive instead of Downloads
+  const printJob = pdfToPrint; pdfToPrint = false;
   const hasAnyStock = items.some(item => {
     if (item.outOfStock) return false;
     if (item.variations && item.variations.length > 0){
@@ -4353,6 +4373,7 @@ exportBtn.addEventListener('click', async () => {
     const currentCat = catalogues.find(c => c.id === currentCatalogueId);
     const safeName = (currentCat ? currentCat.name : 'trophy-catalogue').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
     if (driveJob){ driveJob.ok(doc.output('blob'), (currentCat ? currentCat.name : 'Trophy Catalogue') + '.pdf', currentCat); statusEl.textContent = ''; }
+    else if (printJob){ printPdfBlob(doc.output('blob')); statusEl.textContent = 'Sending to the printer…'; }
     else { doc.save(safeName + '.pdf'); statusEl.textContent = items.length + ' item(s) exported successfully.'; }
   } catch (err) {
     console.error(err);
@@ -4653,6 +4674,7 @@ exportPhotosBtn.addEventListener('click', async () => {
   try {
     statusEl.textContent = 'Preparing photos...';
     exportPhotosBtn.disabled = true;
+    document.getElementById('print-pdf-btn').disabled = true;
     await loadFullPhotosInto(items);
     const zipItems = await expandTypes(items);
 
