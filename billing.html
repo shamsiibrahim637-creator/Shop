@@ -1137,6 +1137,7 @@ window.__switchView = function(){};
       <button type="button" id="clear-bill-btn" class="btn btn-outline-line" style="flex:1;">Clear</button>
     </div>
     <button type="button" id="export-current-pdf-btn" class="btn btn-outline btn-full" style="margin-top:10px;">🖨️ Export This Bill as PDF</button>
+    <button type="button" id="print-current-pdf-btn" class="btn btn-outline btn-full" style="margin-top:10px;">🖨️ Print This Bill</button>
     <button type="button" id="wa-direct-current-btn" class="btn btn-full" style="margin-top:10px; background:#25d366; color:#000; border:none;">💬 Send Estimate to Customer's WhatsApp</button>
     <button type="button" id="share-current-pdf-btn" class="btn btn-full" style="margin-top:10px; background:none; color:#25d366; border:1.5px solid #25d366;">📤 Send PDF via WhatsApp (choose contact)</button>
     <div id="bill-status-msg" style="font-family:Arial,sans-serif; font-size:13px; font-weight:600; color:var(--brass-light); text-align:center; margin-top:8px;"></div>
@@ -2548,6 +2549,25 @@ function buildCurrentDraftBill(){
 exportCurrentPdfBtn.addEventListener('click', async () => {
   if (currentItems.length === 0){ alert('Please add at least one item first.'); return; }
   generateBillPDF(await withBillPhotos(buildCurrentDraftBill()));
+});
+
+// ---- Print the bill straight to a printer (opens the phone's print dialog) ----
+function printBillPDF(bill){
+  const blob = buildBillPDFDoc(bill).output('blob');
+  const url = URL.createObjectURL(blob);
+  const frame = document.createElement('iframe');
+  frame.style.cssText = 'position:fixed; right:0; bottom:0; width:1px; height:1px; border:0; opacity:0;';
+  frame.onload = () => {
+    try { frame.contentWindow.focus(); frame.contentWindow.print(); }
+    catch (e) { window.open(url, '_blank'); }
+    setTimeout(() => { frame.remove(); URL.revokeObjectURL(url); }, 120000);
+  };
+  frame.src = url;
+  document.body.appendChild(frame);
+}
+document.getElementById('print-current-pdf-btn').addEventListener('click', async () => {
+  if (currentItems.length === 0){ alert('Please add at least one item first.'); return; }
+  printBillPDF(await withBillPhotos(buildCurrentDraftBill()));
 });
 
 // ---- Send estimate straight to the customer's own WhatsApp chat ----
