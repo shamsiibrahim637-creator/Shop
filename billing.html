@@ -2552,14 +2552,119 @@ exportCurrentPdfBtn.addEventListener('click', async () => {
 });
 
 // ---- Print the bill straight to a printer (opens the phone's print dialog) ----
+// Phones can't print a PDF straight from the page, so the bill is laid out as a
+// normal web page (same content as the PDF) and that page is sent to print.
+function buildBillPrintHTML(bill){
+  const esc = escapeHtml;
+  const n = v => String(Math.round((Number(v) || 0) * 100) / 100);
+  const advance = parseFloat(bill.advance) || 0;
+  const roundOff = parseFloat(bill.roundOff) || 0;
+  const oldBal = billOldBalance(bill);
+  const pieces = bill.items.reduce((a, it) => a + (Number(it.qty) || 0), 0);
+
+  const rows = bill.items.map((item, idx) => {
+    const amount = itemLineAmount(item);
+    const disc = Number(item.disc) || 0;
+    const offAmt = Math.round(item.qty * item.rate * (disc / 100) * 100) / 100;
+    const cat = (item.tagColor && item.catalogue)
+      ? `<div class="cat" style="color:${esc(item.tagColor)}">[${esc(String(item.catalogue).toUpperCase())}]</div>` : '';
+    const qtyStyle = Number(item.qty) > 1 ? ' style="color:#c00;font-weight:bold"' : '';
+    return `<tr>
+      <td class="c">${idx + 1}</td>
+      <td>${item.photo ? `<img class="ph" src="${item.photo}">` : ''}</td>
+      <td>${esc(item.name)}${cat}</td>
+      <td>${esc(item.size || '-')}</td>
+      <td class="c"${qtyStyle}>${esc(String(item.qty))}</td>
+      <td class="r">${esc(String(item.rate))}${disc > 0 ? `<div class="disc">Disc ${esc(String(disc))}% = less Rs. ${offAmt}</div>` : ''}</td>
+      <td class="r">${n(amount)}</td>
+    </tr>`;
+  }).join('');
+
+  let totals = `
+    <div><span>Total Pieces:</span><span>${n(pieces)}</span></div>
+    <div><span>Subtotal:</span><span>${n(bill.subtotal)}</span></div>
+    <div><span>Discount (${esc(String(bill.discountPercent))}%):</span><span>- ${n(bill.discountAmount)}</span></div>
+    <div><span>Packing:</span><span>+ ${n(bill.packing)}</span></div>`;
+  if (bill.gstEnabled) totals += `<div><span>GST (${esc(String(bill.gstPercent))}%):</span><span>+ ${n(bill.gstAmount)}</span></div>`;
+  if (roundOff) totals += `<div><span>Round Off:</span><span>${roundOff > 0 ? '+ ' : '- '}${Math.abs(roundOff).toFixed(2)}</span></div>`;
+  totals += `<div class="grand"><span>Grand Total:</span><span>Rs. ${n(bill.total)}</span></div>`;
+  if (oldBal > 0) {
+    totals += `<div><span>Old Balance:</span><span>+ ${n(oldBal)}</span></div>
+      <div class="grand"><span>Total Payable:</span><span>Rs. ${n(bill.total + oldBal)}</span></div>`;
+  }
+  if (advance > 0) {
+    const bal = billBalance(bill);
+    totals += `<div><span>Advance Received:</span><span>- ${n(advance)}</span></div>
+      <div class="grand" style="color:${bal > 0 ? '#b3462c' : '#1e823c'}"><span>${bal < 0 ? 'Excess Paid:' : 'Balance Due:'}</span><span>Rs. ${Math.abs(Math.round(bal * 100) / 100)}</span></div>`;
+  }
+
+  const shopLine = [shopSettings.address, shopSettings.phone].filter(Boolean).map(esc).join(' &nbsp;|&nbsp; ');
+  const transport = bill.transportName && String(bill.transportName).trim();
+  const billTo = bill.customerName ? `<div>Bill To: ${esc(bill.customerName)}</div>` : '';
+  const prepared = bill.billMadeBy ? `<div class="r">Prepared By: ${esc(bill.billMadeBy)}</div>` : '';
+
+  return `<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Invoice #${esc(String(bill.invoiceNo))}</title>
+<style>
+  body{font-family:Arial,Helvetica,sans-serif;color:#141414;margin:0;padding:14px;font-size:13px;}
+  h1{text-align:center;font-size:22px;margin:0 0 4px;}
+  .sub{text-align:center;color:#5a5a5a;font-size:12px;line-height:1.5;}
+  .gst{text-align:center;font-weight:bold;margin-top:4px;}
+  hr{border:0;border-top:2px solid #b4912f;margin:12px 0;}
+  .head{display:flex;justify-content:space-between;gap:12px;font-weight:bold;font-size:14px;}
+  .info{margin:8px 0;line-height:1.6;}
+  .r{text-align:right;} .c{text-align:center;}
+  table{width:100%;border-collapse:collapse;margin-top:8px;}
+  th{background:#141414;color:#f0c341;text-align:left;padding:6px;font-size:12px;}
+  td{border-bottom:1px solid #ddd;padding:6px;vertical-align:middle;}
+  .ph{width:56px;height:56px;object-fit:cover;display:block;}
+  .disc{color:#8c5f14;font-size:11px;font-weight:bold;}
+  .cat{font-size:11px;font-weight:bold;}
+  .tot{margin-left:auto;width:60%;margin-top:10px;}
+  .tot div{display:flex;justify-content:space-between;padding:3px 0;}
+  .tot .grand{font-weight:bold;font-size:15px;border-top:1px solid #c8c8c8;margin-top:4px;padding-top:6px;}
+  .box{border:1px solid #b4912f;padding:8px;margin-top:12px;font-size:11px;color:#464646;line-height:1.4;}
+  .box b{display:block;margin-bottom:3px;color:#8c5f14;}
+  .dmg{border-color:#b3462c;} .dmg b{color:#b3462c;}
+  .thanks{text-align:center;font-style:italic;color:#787878;margin-top:16px;}
+  tr{page-break-inside:avoid;}
+</style></head><body>
+  <h1>${esc(shopSettings.name || 'Order Estimate')}</h1>
+  ${shopLine ? `<div class="sub">${shopLine}</div>` : ''}
+  ${shopSettings.gstin ? `<div class="gst">GSTIN: ${esc(shopSettings.gstin)}</div>` : ''}
+  <hr>
+  <div class="head"><span>Order Estimate #${esc(String(bill.invoiceNo))}</span><span>Date: ${esc(formatDateDMY(bill.date))}</span></div>
+  <div class="info">
+    ${billTo}
+    ${prepared}
+    ${bill.customerPhone ? `<div>Phone: ${esc(bill.customerPhone)}</div>` : ''}
+    ${bill.customerGstin ? `<div><b>Customer GSTIN: ${esc(bill.customerGstin)}</b></div>` : ''}
+    ${bill.customerAddress ? `<div>Address: ${esc(bill.customerAddress)}</div>` : ''}
+    ${transport ? `<div><b>Transport: ${esc(transport)}</b></div>` : ''}
+    ${bill.notes && String(bill.notes).trim() ? `<div>Note: ${esc(String(bill.notes).trim())}</div>` : ''}
+  </div>
+  <table>
+    <thead><tr><th class="c">S.NO</th><th>PHOTO</th><th>ITEM</th><th>SIZE</th><th class="c">QTY</th><th class="r">RATE</th><th class="r">AMOUNT</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>
+  <div class="tot">${totals}</div>
+  <div class="box"><b>Bill Verification Notice:</b>Customers are requested to check all bill details carefully before confirmation. Once confirmed, we will not be responsible for any errors or discrepancies in the bill.</div>
+  <div class="box">${transport ? `<b>Transport: ${esc(transport)}</b>` : ''}Transportation/freight charges are not included in this bill and will be charged separately.</div>
+  <div class="box dmg"><b>TRANSPORT DAMAGE DISCLAIMER:</b>We are not responsible for any damage, breakage, or loss caused during transportation or by the courier/transport service. Customers are requested to check the goods upon delivery. Any transport-related damage must be claimed directly with the respective transport company.</div>
+  <div class="thanks">Thank you for your business!</div>
+</body></html>`;
+}
+
 function printBillPDF(bill){
-  const blob = buildBillPDFDoc(bill).output('blob');
-  const url = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(new Blob([buildBillPrintHTML(bill)], { type: 'text/html' }));
   const frame = document.createElement('iframe');
   frame.style.cssText = 'position:fixed; right:0; bottom:0; width:1px; height:1px; border:0; opacity:0;';
   frame.onload = () => {
-    try { frame.contentWindow.focus(); frame.contentWindow.print(); }
-    catch (e) { window.open(url, '_blank'); }
+    setTimeout(() => {
+      try { frame.contentWindow.focus(); frame.contentWindow.print(); }
+      catch (e) { window.open(url, '_blank'); }
+    }, 300);
     setTimeout(() => { frame.remove(); URL.revokeObjectURL(url); }, 120000);
   };
   frame.src = url;
