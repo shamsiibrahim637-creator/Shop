@@ -1138,6 +1138,10 @@ window.__switchView = function(){};
     </div>
     <button type="button" id="export-current-pdf-btn" class="btn btn-outline btn-full" style="margin-top:10px;">🖨️ Export This Bill as PDF</button>
     <button type="button" id="print-current-pdf-btn" class="btn btn-outline btn-full" style="margin-top:10px;">🖨️ Print This Bill</button>
+    <label style="display:flex; align-items:center; gap:8px; margin-top:8px; font-family:Arial,sans-serif; font-size:13px; font-weight:600; color:var(--brass-light);">
+      <input type="checkbox" id="print-no-notice" style="width:18px; height:18px;">
+      Print without notices (saves paper)
+    </label>
     <button type="button" id="wa-direct-current-btn" class="btn btn-full" style="margin-top:10px; background:#25d366; color:#000; border:none;">💬 Send Estimate to Customer's WhatsApp</button>
     <button type="button" id="share-current-pdf-btn" class="btn btn-full" style="margin-top:10px; background:none; color:#25d366; border:1.5px solid #25d366;">📤 Send PDF via WhatsApp (choose contact)</button>
     <div id="bill-status-msg" style="font-family:Arial,sans-serif; font-size:13px; font-weight:600; color:var(--brass-light); text-align:center; margin-top:8px;"></div>
@@ -2554,7 +2558,7 @@ exportCurrentPdfBtn.addEventListener('click', async () => {
 // ---- Print the bill straight to a printer (opens the phone's print dialog) ----
 // Phones can't print a PDF straight from the page, so the bill is laid out as a
 // normal web page (same content as the PDF) and that page is sent to print.
-function buildBillPrintHTML(bill){
+function buildBillPrintHTML(bill, noNotice){
   const esc = escapeHtml;
   const n = v => String(Math.round((Number(v) || 0) * 100) / 100);
   const advance = parseFloat(bill.advance) || 0;
@@ -2649,15 +2653,24 @@ function buildBillPrintHTML(bill){
     <tbody>${rows}</tbody>
   </table>
   <div class="tot">${totals}</div>
+  ${noNotice ? '' : `
   <div class="box"><b>Bill Verification Notice:</b>Customers are requested to check all bill details carefully before confirmation. Once confirmed, we will not be responsible for any errors or discrepancies in the bill.</div>
   <div class="box">${transport ? `<b>Transport: ${esc(transport)}</b>` : ''}Transportation/freight charges are not included in this bill and will be charged separately.</div>
-  <div class="box dmg"><b>TRANSPORT DAMAGE DISCLAIMER:</b>We are not responsible for any damage, breakage, or loss caused during transportation or by the courier/transport service. Customers are requested to check the goods upon delivery. Any transport-related damage must be claimed directly with the respective transport company.</div>
+  <div class="box dmg"><b>TRANSPORT DAMAGE DISCLAIMER:</b>We are not responsible for any damage, breakage, or loss caused during transportation or by the courier/transport service. Customers are requested to check the goods upon delivery. Any transport-related damage must be claimed directly with the respective transport company.</div>`}
   <div class="thanks">Thank you for your business!</div>
 </body></html>`;
 }
 
+// Remembered on this phone: when ticked, printed bills leave out the notice boxes.
+const printNoNoticeBox = document.getElementById('print-no-notice');
+try { printNoNoticeBox.checked = localStorage.getItem('print-no-notice') === '1'; } catch (e) {}
+printNoNoticeBox.addEventListener('change', () => {
+  try { localStorage.setItem('print-no-notice', printNoNoticeBox.checked ? '1' : '0'); } catch (e) {}
+});
+
 function printBillPDF(bill){
-  const url = URL.createObjectURL(new Blob([buildBillPrintHTML(bill)], { type: 'text/html' }));
+  const noNotice = printNoNoticeBox.checked;
+  const url = URL.createObjectURL(new Blob([buildBillPrintHTML(bill, noNotice)], { type: 'text/html' }));
   const frame = document.createElement('iframe');
   frame.style.cssText = 'position:fixed; right:0; bottom:0; width:1px; height:1px; border:0; opacity:0;';
   frame.onload = () => {
