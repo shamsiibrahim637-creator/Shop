@@ -2891,6 +2891,7 @@ function renderBillsList(){
         <button type="button" class="btn btn-outline-line toggle-dispatched-btn" data-id="${bill.id}">${bill.dispatched ? 'Mark Not Dispatched' : 'Mark Dispatched'}</button>
         <button type="button" class="btn btn-outline edit-bill-btn" data-id="${bill.id}">Edit</button>
         <button type="button" class="btn btn-outline pdf-bill-btn" data-id="${bill.id}">PDF</button>
+        <button type="button" class="btn btn-outline print-bill-btn" data-id="${bill.id}" title="Print this bill" style="flex:0.7;">🖨️</button>
         <button type="button" class="btn wa-direct-bill-btn" data-id="${bill.id}" title="Send estimate to this customer's WhatsApp" style="background:#25d366; color:#000; border:none; flex:0.7;">💬</button>
         <button type="button" class="btn share-bill-btn" data-id="${bill.id}" title="Send PDF via WhatsApp" style="background:none; color:#25d366; border:1.5px solid #25d366; flex:0.7;">📤</button>
         <button type="button" class="btn btn-danger delete-bill-btn" data-id="${bill.id}" title="Delete" style="flex:0.7;">🗑</button>
@@ -2981,6 +2982,14 @@ function renderBillsList(){
       const id = Number(btn.getAttribute('data-id'));
       const bill = bills.find(b => b.id === id);
       if (bill) generateBillPDF(await withBillPhotos(bill));
+    });
+  });
+
+  document.querySelectorAll('.print-bill-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = Number(btn.getAttribute('data-id'));
+      const bill = bills.find(b => b.id === id);
+      if (bill) printBillPDF(await withBillPhotos(bill));
     });
   });
 
