@@ -1592,8 +1592,8 @@ mergeBackupFile.addEventListener('change', async (e) => {
       let changed = false;
       let oldCustomers = [];
       try { oldCustomers = (JSON.parse(backup.entries['saved-customers'] || '{}').customers) || []; } catch (err) {}
-      oldCustomers.forEach(c => { if (upsertCustomer(savedCustomers, c.name, c.phone, c.address, 0, c.gstin)) changed = true; });
-      oldBills.forEach(b => { if (b && upsertCustomer(savedCustomers, b.customerName, b.customerPhone, b.customerAddress, 0, b.customerGstin)) changed = true; });
+      oldCustomers.forEach(c => { if (upsertCustomer(savedCustomers, c.name, c.phone, c.address, 0, c.gstin, c.transport)) changed = true; });
+      oldBills.forEach(b => { if (b && upsertCustomer(savedCustomers, b.customerName, b.customerPhone, b.customerAddress, 0, b.customerGstin, b.transportName)) changed = true; });
       if (changed) await saveCustomersToCloud();
     }
     alert('✅ Added ' + added.length + ' old bill(s)' + (skipped ? ' (' + skipped + ' were already here, skipped)' : '') + '.\nThe app will now reload.');
@@ -2152,7 +2152,7 @@ saveBillBtn.addEventListener('click', async () => {
     // Remember this customer in the separate customer list (a hiccup here
     // never blocks or fails the bill save itself).
     if (!customersLoaded) await loadSavedCustomers();
-    if (customersLoaded && upsertCustomer(savedCustomers, bill.customerName, bill.customerPhone, bill.customerAddress, Date.now(), bill.customerGstin)){
+    if (customersLoaded && upsertCustomer(savedCustomers, bill.customerName, bill.customerPhone, bill.customerAddress, Date.now(), bill.customerGstin, bill.transportName)){
       writes.push(saveCustomersToCloud().catch(e => console.error('Customer list not updated:', e)));
     }
     await Promise.all(writes);
@@ -2847,13 +2847,16 @@ function customerKeyOf(name, phone){
 
 // Adds or updates a customer in the list (newer details win, but an empty
 // field never wipes out a previously saved one).
-function upsertCustomer(list, name, phone, address, updatedAt, gstin){
-  name = (name || '').trim(); phone = (phone || '').trim(); address = (address || '').trim(); gstin = (gstin || '').trim();
+function upsertCustomer(list, name, phone, address, updatedAt, gstin, transport){
+  name = (name || '').trim(); phone = (phone || '').trim(); address = (address || '').trim(); gstin = (gstin || '').trim(); transport = (transport || '').trim();
   if (!name && !phone) return false;
   const key = customerKeyOf(name, phone);
   const idx = list.findIndex(c => customerKeyOf(c.name, c.phone) === key);
   if (idx === -1){
-    list.push(gstin ? { name, phone, address, gstin, updatedAt } : { name, phone, address, updatedAt });
+    const created = { name, phone, address, updatedAt };
+    if (gstin) created.gstin = gstin;
+    if (transport) created.transport = transport;
+    list.push(created);
     return true;
   }
   const c = list[idx];
@@ -2866,6 +2869,8 @@ function upsertCustomer(list, name, phone, address, updatedAt, gstin){
   };
   const g = newer ? gstin || c.gstin : c.gstin || gstin;
   if (g) list[idx].gstin = g;
+  const t = newer ? transport || c.transport : c.transport || transport;
+  if (t) list[idx].transport = t;
   return true;
 }
 
@@ -2887,7 +2892,7 @@ async function loadSavedCustomers(){
   // into the new list (oldest bill first, so the latest details win).
   if (!billsLoadOk) return; // bills didn't load — don't build the list from nothing
   const list = [];
-  bills.slice().reverse().forEach(b => upsertCustomer(list, b.customerName, b.customerPhone, b.customerAddress, b.id || 0, b.customerGstin));
+  bills.slice().reverse().forEach(b => upsertCustomer(list, b.customerName, b.customerPhone, b.customerAddress, b.id || 0, b.customerGstin, b.transportName));
   savedCustomers = list;
   customersLoaded = true;
   if (list.length){
@@ -2931,7 +2936,7 @@ function renderCustomerPickerResults(){
     div.style.position = 'relative';
     div.innerHTML = `
       <div class="pname" style="padding-right:34px;">${escapeHtml(c.name || 'Unnamed customer')}</div>
-      <div class="psizes" style="padding-right:34px;">${c.phone ? '📞 ' + escapeHtml(c.phone) : 'No phone saved'}${c.address ? ' — ' + escapeHtml(c.address) : ''}</div>
+      <div class="psizes" style="padding-right:34px;">${c.phone ? '📞 ' + escapeHtml(c.phone) : 'No phone saved'}${c.address ? ' — ' + escapeHtml(c.address) : ''}${c.transport ? ' — 🚚 ' + escapeHtml(c.transport) : ''}</div>
       <button type="button" class="remove-customer-btn" title="Remove from saved customers" style="position:absolute; top:50%; right:6px; transform:translateY(-50%); background:none; border:none; color:#e0705a; font-size:18px; cursor:pointer; padding:4px 8px;">✕</button>
     `;
     div.querySelector('.remove-customer-btn').addEventListener('click', async (e) => {
@@ -2948,6 +2953,7 @@ function renderCustomerPickerResults(){
       customerPhoneInput.value = c.phone;
       customerAddressInput.value = c.address;
       customerGstinInput.value = c.gstin || '';
+      transportInput.value = c.transport || '';
       customerPickerSearch.value = '';
       customerPickerResults.innerHTML = '';
       billStatusMsg.textContent = 'Loaded saved details for ' + (c.name || 'this customer') + '.';
