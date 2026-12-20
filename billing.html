@@ -1036,6 +1036,11 @@ window.__switchView = function(){};
 
     <div class="tab-panel active" id="tab-catalogue-panel">
       <div class="field">
+        <button type="button" id="voice-add-btn" class="btn btn-full">🎤 Speak items to add</button>
+        <p style="font-family:Arial,sans-serif; font-size:12px; color:#8a8a8a; margin:6px 0 0; line-height:1.4;">Say the code and quantity, with "pcs" after each item. Example: "1906 1 pcs, 1904 2 pcs" or "one nine zero six one pcs".</p>
+        <div id="voice-status" style="font-family:Arial,sans-serif; font-size:13px; font-weight:600; color:var(--brass-light); margin-top:6px;"></div>
+      </div>
+      <div class="field">
         <label>🔍 Search product</label>
         <input type="text" id="product-search" placeholder="Search by name or size code...">
       </div>
@@ -1713,6 +1718,89 @@ function renderProductResults(){
   });
 }
 productSearch.addEventListener('input', renderProductResults);
+
+// ---- Voice: speak "1906 1 pcs, 1904 2 pcs" to add catalogue items by code ----
+// Pure parser: turns spoken text into [{code, qty}] pairs. Spoken digit words
+// ("one nine zero six") are joined into the code. The last number before each
+// "pcs" (or comma / "and") is the quantity; everything before it is the code.
+const VOICE_DIGIT_WORDS = { zero:'0', one:'1', two:'2', three:'3', four:'4', five:'5', six:'6', seven:'7', eight:'8', nine:'9' };
+function parseVoiceSegments(text){
+  const tokens = String(text || '').toLowerCase().replace(/[,.;]+/g, ' , ').split(/\s+/).filter(Boolean);
+  const groups = [];
+  let cur = [];
+  const flush = () => { if (cur.length) groups.push(cur); cur = []; };
+  tokens.forEach(t => {
+    if (t === ',' || t === 'and' || t === 'pcs' || t === 'pc' || t === 'pieces' || t === 'piece' || t === 'nos'){ flush(); return; }
+    if (/^\d+$/.test(t)){ cur.push(t); return; }
+    if (Object.prototype.hasOwnProperty.call(VOICE_DIGIT_WORDS, t)){ cur.push(VOICE_DIGIT_WORDS[t]); return; }
+    // any other word (filler like "add", "please") is ignored
+  });
+  flush();
+  return groups.map(g => {
+    if (g.length >= 2) return { code: g.slice(0, -1).join(''), qty: parseInt(g[g.length - 1], 10) || 1 };
+    if (g.length === 1 && g[0].length >= 3) return { code: g[0], qty: 1 };
+    return { code: '', qty: 0, heard: g.join(' ') };
+  });
+}
+
+function addVoiceItems(text){
+  const segs = parseVoiceSegments(text);
+  const added = [];
+  const problems = [];
+  segs.forEach(s => {
+    if (!s.code){ problems.push('"' + (s.heard || '') + '" — code not heard'); return; }
+    const matches = catalogueProducts.filter(p => String(p.code || '').trim().toLowerCase() === s.code.toLowerCase());
+    if (matches.length === 0){ problems.push('Code ' + s.code + ' not found'); return; }
+    const p = matches.find(m => !m.outOfStock);
+    if (!p){ problems.push('Code ' + s.code + ' is out of stock'); return; }
+    const sizeLabel = [p.code, p.inch ? p.inch + '"' : '', p.dim ? '(' + p.dim + ')' : ''].filter(Boolean).join(' ');
+    currentItems.push({ name: p.name, size: sizeLabel, qty: s.qty, rate: parseFloat(p.price) || 0, photo: p.photo || '', catalogue: p.catalogueName || '', tagColor: p.tagColor || '' });
+    added.push(s.qty + ' × ' + p.name + ' (' + p.code + ')');
+  });
+  if (added.length) renderBillItems();
+  const voiceStatus = document.getElementById('voice-status');
+  let msg = 'Heard: "' + String(text).trim() + '"';
+  if (added.length) msg += '\nAdded: ' + added.join(', ');
+  if (problems.length) msg += '\nNot added: ' + problems.join('; ');
+  if (!segs.length) msg += '\nNothing recognised. Try again.';
+  voiceStatus.style.whiteSpace = 'pre-line';
+  voiceStatus.textContent = msg;
+}
+
+(function setupVoiceAdd(){
+  const voiceBtn = document.getElementById('voice-add-btn');
+  const voiceStatus = document.getElementById('voice-status');
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec){
+    voiceBtn.disabled = true;
+    voiceStatus.textContent = 'Voice typing is not supported in this browser. Please use Chrome.';
+    return;
+  }
+  voiceBtn.addEventListener('click', () => {
+    if (productsLoading && catalogueProducts.length === 0){
+      voiceStatus.textContent = 'Still loading products from your catalogues. Try again in a moment.';
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = 'en-IN';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    voiceBtn.disabled = true;
+    voiceBtn.textContent = '🎤 Listening… speak now';
+    voiceStatus.style.whiteSpace = 'normal';
+    voiceStatus.textContent = '';
+    rec.onresult = (e) => { addVoiceItems(e.results[0][0].transcript); };
+    rec.onerror = (e) => {
+      voiceStatus.style.whiteSpace = 'normal';
+      voiceStatus.textContent = e.error === 'not-allowed' || e.error === 'service-not-allowed'
+        ? 'Microphone is blocked. Allow the microphone for this site in Chrome settings.'
+        : (e.error === 'no-speech' ? 'No speech heard. Tap the button and try again.' : 'Voice error: ' + e.error);
+    };
+    rec.onend = () => { voiceBtn.disabled = false; voiceBtn.textContent = '🎤 Speak items to add'; };
+    try { rec.start(); }
+    catch (err){ voiceBtn.disabled = false; voiceBtn.textContent = '🎤 Speak items to add'; voiceStatus.textContent = 'Could not start the microphone. Try again.'; }
+  });
+})();
 
 // ---- Manual entry ----
 const manualPhotoBtn = document.getElementById('manual-photo-btn');
