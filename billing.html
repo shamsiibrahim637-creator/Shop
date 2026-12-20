@@ -1724,22 +1724,71 @@ productSearch.addEventListener('input', renderProductResults);
 // ("one nine zero six") are joined into the code. The last number before each
 // "pcs" (or comma / "and") is the quantity; everything before it is the code.
 const VOICE_DIGIT_WORDS = { zero:'0', one:'1', two:'2', three:'3', four:'4', five:'5', six:'6', seven:'7', eight:'8', nine:'9' };
+const VOICE_FILLER = new Set(['add','please','of','the','a','an','with','item','items','qty','quantity','x','times','no']);
+// Letters only, vowels and doubled letters removed: "fielder" and "fileder" both become "fldr".
+function voiceSkeleton(s){
+  return String(s).toLowerCase().replace(/[^a-z0-9]/g, '').replace(/[aeiou]/g, '').replace(/(.)\1+/g, '$1');
+}
+function voiceEditDistance(a, b){
+  const d = [];
+  for (let i = 0; i <= a.length; i++){ d[i] = [i]; }
+  for (let j = 0; j <= b.length; j++){ d[0][j] = j; }
+  for (let i = 1; i <= a.length; i++){
+    for (let j = 1; j <= b.length; j++){
+      d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+    }
+  }
+  return d[a.length][b.length];
+}
+// Does a spoken word match one of the words in a variant label (allowing spelling slips)?
+function voiceWordMatches(spoken, label){
+  const sk = voiceSkeleton(spoken);
+  if (!sk) return false;
+  return String(label || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).some(t => {
+    const tk = voiceSkeleton(t);
+    return tk === sk || (sk.length >= 3 && voiceEditDistance(sk, tk) <= 1);
+  });
+}
+
 function parseVoiceSegments(text){
   const tokens = String(text || '').toLowerCase().replace(/[,.;]+/g, ' , ').split(/\s+/).filter(Boolean);
-  const groups = [];
+  const segs = [];
   let cur = [];
-  const flush = () => { if (cur.length) groups.push(cur); cur = []; };
+  const flush = () => { if (cur.length) segs.push(cur); cur = []; };
   tokens.forEach(t => {
     if (t === ',' || t === 'and' || t === 'pcs' || t === 'pc' || t === 'pieces' || t === 'piece' || t === 'nos'){ flush(); return; }
-    if (/^\d+$/.test(t)){ cur.push(t); return; }
-    if (Object.prototype.hasOwnProperty.call(VOICE_DIGIT_WORDS, t)){ cur.push(VOICE_DIGIT_WORDS[t]); return; }
-    // any other word (filler like "add", "please") is ignored
+    if (/^\d+$/.test(t)){ cur.push({ num: t }); return; }
+    if (Object.prototype.hasOwnProperty.call(VOICE_DIGIT_WORDS, t)){ cur.push({ num: VOICE_DIGIT_WORDS[t] }); return; }
+    if (!VOICE_FILLER.has(t)) cur.push({ word: t });
   });
   flush();
-  return groups.map(g => {
-    if (g.length >= 2) return { code: g.slice(0, -1).join(''), qty: parseInt(g[g.length - 1], 10) || 1 };
-    if (g.length === 1 && g[0].length >= 3) return { code: g[0], qty: 1 };
-    return { code: '', qty: 0, heard: g.join(' ') };
+  return segs.map(seg => {
+    // Runs of consecutive number words/digits; words between runs are the variant name.
+    const runs = [];
+    const words = [];
+    let prevNum = false;
+    seg.forEach(it => {
+      if (it.num !== undefined){
+        if (!prevNum) runs.push([]);
+        runs[runs.length - 1].push(it.num);
+        prevNum = true;
+      } else {
+        words.push(it.word);
+        prevNum = false;
+      }
+    });
+    if (runs.length === 0) return { code: '', qty: 0, words, heard: words.join(' ') };
+    if (runs.length === 1){
+      const r = runs[0];
+      if (words.length){
+        // "299 fielder": the number is the product, quantity 1
+        return { code: r.join(''), qty: 1, words };
+      }
+      if (r.length >= 2) return { code: r.slice(0, -1).join(''), qty: parseInt(r[r.length - 1], 10) || 1, words };
+      return { code: '', qty: 0, words, heard: r.join(' ') };
+    }
+    // "299 fielder 3": product, then variant words, then quantity
+    return { code: runs[0].join(''), qty: parseInt(runs[runs.length - 1].join(''), 10) || 1, words };
   });
 }
 
@@ -1748,14 +1797,27 @@ function addVoiceItems(text){
   const added = [];
   const problems = [];
   segs.forEach(s => {
-    if (!s.code){ problems.push('"' + (s.heard || '') + '" — code not heard'); return; }
-    const matches = catalogueProducts.filter(p => String(p.code || '').trim().toLowerCase() === s.code.toLowerCase());
-    if (matches.length === 0){ problems.push('Code ' + s.code + ' not found'); return; }
-    const p = matches.find(m => !m.outOfStock);
-    if (!p){ problems.push('Code ' + s.code + ' is out of stock'); return; }
+    if (!s.code){ problems.push('"' + (s.heard || '') + '" — product number not heard'); return; }
+    const key = s.code.toLowerCase();
+    // The product number is the product name (e.g. "299"); fall back to a variant code.
+    let cands = catalogueProducts.filter(p => String(p.name || '').trim().toLowerCase() === key);
+    if (cands.length === 0) cands = catalogueProducts.filter(p => String(p.code || '').trim().toLowerCase() === key);
+    if (cands.length === 0){ problems.push('Product ' + s.code + ' not found (or out of stock)'); return; }
+    if (s.words && s.words.length){
+      const narrowed = cands.filter(p => s.words.every(w => voiceWordMatches(w, p.code + ' ' + (p.inch || ''))));
+      if (narrowed.length === 0){
+        problems.push('no variant matching "' + s.words.join(' ') + '" under ' + s.code + ' (options: ' + cands.map(p => p.code || p.inch).join(', ') + ')');
+        return;
+      }
+      cands = narrowed;
+    } else if (cands.length > 1){
+      problems.push(s.code + ' has several variants — say the variant name too (options: ' + cands.map(p => p.code || p.inch).join(', ') + ')');
+      return;
+    }
+    const p = cands[0];
     const sizeLabel = [p.code, p.inch ? p.inch + '"' : '', p.dim ? '(' + p.dim + ')' : ''].filter(Boolean).join(' ');
     currentItems.push({ name: p.name, size: sizeLabel, qty: s.qty, rate: parseFloat(p.price) || 0, photo: p.photo || '', catalogue: p.catalogueName || '', tagColor: p.tagColor || '' });
-    added.push(s.qty + ' × ' + p.name + ' (' + p.code + ')');
+    added.push(s.qty + ' × ' + p.name + ' (' + (p.code || p.inch) + ')');
   });
   if (added.length) renderBillItems();
   const voiceStatus = document.getElementById('voice-status');
