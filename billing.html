@@ -1689,6 +1689,7 @@ function buildProductCard(name, variants){
       const rate = parseFloat(rateInput.value) || 0;
       const sizeLabel = [v.code, v.inch ? v.inch + '"' : '', v.dim ? '(' + v.dim + ')' : ''].filter(Boolean).join(' ');
       currentItems.push({ name, size: sizeLabel, qty, rate, photo: v.photo || photo || '', catalogue: catName, tagColor });
+      notifyItemAdded(name, sizeLabel, qty);
       renderBillItems();
       billStatusMsg.textContent = '1 size added to the bill — keep searching to add more items.';
     });
@@ -1718,6 +1719,40 @@ function renderProductResults(){
   });
 }
 productSearch.addEventListener('input', renderProductResults);
+
+// ---- Alert when a product is added to the bill: banner at the top, short beep, vibrate ----
+let itemToastTimer = null;
+function notifyItemAdded(name, size, qty){
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC){
+      const ctx = new AC();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = 880;
+      gain.gain.value = 0.25;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.18);
+      osc.onended = () => { try { ctx.close(); } catch (e) {} };
+    }
+  } catch (e) {}
+  try { if (navigator.vibrate) navigator.vibrate([120]); } catch (e) {}
+
+  let t = document.getElementById('item-added-toast');
+  if (!t){
+    t = document.createElement('div');
+    t.id = 'item-added-toast';
+    t.style.cssText = 'position:fixed; left:50%; top:14px; transform:translateX(-50%) translateY(-150%); z-index:9999; background:#141414; border:2px solid #f0c341; color:#f0c341; border-radius:10px; padding:12px 16px; font-family:Arial,sans-serif; font-weight:800; font-size:15px; box-shadow:0 6px 20px rgba(0,0,0,.5); max-width:92vw; text-align:center; transition:transform .25s ease; pointer-events:none;';
+    document.body.appendChild(t);
+  }
+  t.textContent = '✅ Added to bill: ' + qty + ' × ' + name + (size ? ' (' + size + ')' : '');
+  requestAnimationFrame(() => { t.style.transform = 'translateX(-50%) translateY(0)'; });
+  clearTimeout(itemToastTimer);
+  itemToastTimer = setTimeout(() => { t.style.transform = 'translateX(-50%) translateY(-150%)'; }, 2500);
+}
 
 // ---- Voice: speak "1906 1 pcs, 1904 2 pcs" to add catalogue items by code ----
 // Pure parser: turns spoken text into [{code, qty}] pairs. Spoken digit words
@@ -1838,6 +1873,7 @@ function addVoiceItems(text, alternatives){
     const p = it.p;
     const sizeLabel = [p.code, p.inch ? p.inch + '"' : '', p.dim ? '(' + p.dim + ')' : ''].filter(Boolean).join(' ');
     currentItems.push({ name: p.name, size: sizeLabel, qty: it.qty, rate: parseFloat(p.price) || 0, photo: p.photo || '', catalogue: p.catalogueName || '', tagColor: p.tagColor || '' });
+    notifyItemAdded(p.name, sizeLabel, it.qty);
     added.push(it.qty + ' × ' + p.name + ' (' + (p.code || p.inch) + ')');
   });
   if (added.length) renderBillItems();
@@ -1942,6 +1978,7 @@ addManualItemBtn.addEventListener('click', () => {
   const rate = parseFloat(manualRate.value) || 0;
   if (!name){ alert('Please enter an item name.'); return; }
   currentItems.push({ name, size: '', qty, rate, photo: manualPhotoData || '' });
+  notifyItemAdded(name, '', qty);
   manualPhotoData = ''; manualPhotoInput.value = ''; showManualPhoto();
   manualName.value = '';
   manualQty.value = 1;
