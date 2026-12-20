@@ -1792,17 +1792,20 @@ function parseVoiceSegments(text){
   });
 }
 
-function addVoiceItems(text){
+// Works out what the spoken text would add, without changing the bill.
+function planVoiceItems(text){
   const segs = parseVoiceSegments(text);
-  const added = [];
+  const items = [];
   const problems = [];
+  let firstCode = '';
   segs.forEach(s => {
     if (!s.code){ problems.push('"' + (s.heard || '') + '" — product number not heard'); return; }
     const key = s.code.toLowerCase();
+    if (!firstCode) firstCode = s.code;
     // The product number is the product name (e.g. "299"); fall back to a variant code.
     let cands = catalogueProducts.filter(p => String(p.name || '').trim().toLowerCase() === key);
     if (cands.length === 0) cands = catalogueProducts.filter(p => String(p.code || '').trim().toLowerCase() === key);
-    if (cands.length === 0){ problems.push('Product ' + s.code + ' not found (or out of stock)'); return; }
+    if (cands.length === 0){ problems.push('product ' + s.code + ' not in the list'); return; }
     if (s.words && s.words.length){
       const narrowed = cands.filter(p => s.words.every(w => voiceWordMatches(w, p.code + ' ' + (p.inch || ''))));
       if (narrowed.length === 0){
@@ -1814,18 +1817,43 @@ function addVoiceItems(text){
       problems.push(s.code + ' has several variants — say the variant name too (options: ' + cands.map(p => p.code || p.inch).join(', ') + ')');
       return;
     }
-    const p = cands[0];
+    items.push({ p: cands[0], qty: s.qty });
+  });
+  return { items, problems, firstCode, segCount: segs.length };
+}
+
+function addVoiceItems(text, alternatives){
+  // Try the recognizer's other guesses too, and use the first one that fully matches.
+  const options = [text].concat(alternatives || []);
+  let best = null;
+  for (const t of options){
+    const plan = planVoiceItems(t);
+    if (plan.items.length && !plan.problems.length){ best = { text: t, plan }; break; }
+    if (!best && plan.items.length) best = { text: t, plan };
+  }
+  if (!best) best = { text, plan: planVoiceItems(text) };
+  const plan = best.plan;
+  const added = [];
+  plan.items.forEach(it => {
+    const p = it.p;
     const sizeLabel = [p.code, p.inch ? p.inch + '"' : '', p.dim ? '(' + p.dim + ')' : ''].filter(Boolean).join(' ');
-    currentItems.push({ name: p.name, size: sizeLabel, qty: s.qty, rate: parseFloat(p.price) || 0, photo: p.photo || '', catalogue: p.catalogueName || '', tagColor: p.tagColor || '' });
-    added.push(s.qty + ' × ' + p.name + ' (' + (p.code || p.inch) + ')');
+    currentItems.push({ name: p.name, size: sizeLabel, qty: it.qty, rate: parseFloat(p.price) || 0, photo: p.photo || '', catalogue: p.catalogueName || '', tagColor: p.tagColor || '' });
+    added.push(it.qty + ' × ' + p.name + ' (' + (p.code || p.inch) + ')');
   });
   if (added.length) renderBillItems();
+
   const voiceStatus = document.getElementById('voice-status');
-  let msg = 'Heard: "' + String(text).trim() + '"';
-  if (added.length) msg += '\nAdded: ' + added.join(', ');
-  if (problems.length) msg += '\nNot added: ' + problems.join('; ');
-  if (!segs.length) msg += '\nNothing recognised. Try again.';
   voiceStatus.style.whiteSpace = 'pre-line';
+  let msg = 'Heard: "' + String(best.text).trim() + '"';
+  if (added.length) msg += '\nAdded: ' + added.join(', ');
+  if (plan.problems.length) msg += '\nNot added: ' + plan.problems.join('; ');
+  if (productsLoading) msg += '\n(Catalogue is still loading — if an item is missing, try again in a few seconds.)';
+  if (!plan.segCount) msg += '\nNothing recognised. Try again.';
+  if (plan.problems.length && plan.firstCode){
+    msg += '\nSearch box filled with ' + plan.firstCode + ' below — tap the item you want.';
+    productSearch.value = plan.firstCode;
+    renderProductResults();
+  }
   voiceStatus.textContent = msg;
 }
 
@@ -1840,18 +1868,24 @@ function addVoiceItems(text){
   }
   voiceBtn.addEventListener('click', () => {
     if (productsLoading && catalogueProducts.length === 0){
+      voiceStatus.style.whiteSpace = 'normal';
       voiceStatus.textContent = 'Still loading products from your catalogues. Try again in a moment.';
       return;
     }
     const rec = new SpeechRec();
     rec.lang = 'en-IN';
     rec.interimResults = false;
-    rec.maxAlternatives = 1;
+    rec.maxAlternatives = 5;
     voiceBtn.disabled = true;
     voiceBtn.textContent = '🎤 Listening… speak now';
     voiceStatus.style.whiteSpace = 'normal';
     voiceStatus.textContent = '';
-    rec.onresult = (e) => { addVoiceItems(e.results[0][0].transcript); };
+    rec.onresult = (e) => {
+      const r = e.results[0];
+      const alts = [];
+      for (let i = 0; i < r.length; i++) alts.push(r[i].transcript);
+      addVoiceItems(alts[0], alts.slice(1));
+    };
     rec.onerror = (e) => {
       voiceStatus.style.whiteSpace = 'normal';
       voiceStatus.textContent = e.error === 'not-allowed' || e.error === 'service-not-allowed'
