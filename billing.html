@@ -1150,7 +1150,7 @@ window.__switchView = function(){};
   <div class="card">
     <h2>Bill History</h2>
     <div class="field">
-      <input type="text" id="bill-search" placeholder="🔍 Search by invoice number, customer name or phone...">
+      <input type="text" id="bill-search" placeholder="🔍 Search by invoice no., customer, phone or exact amount (e.g. 2153)...">
     </div>
     <div class="bill-filter-chips">
       <button type="button" class="chip active" data-filter="all">All</button>
@@ -3190,8 +3190,11 @@ function renderBillsList(){
   const query = billSearch.value.trim().toLowerCase();
   const viewKey = query + '|' + billStatusFilter;
   if (viewKey !== billsViewKey){ billsViewKey = viewKey; billsShownCount = BILLS_PAGE; }
+  // Amount search: "2153", "2,153" or "Rs. 2153" finds bills whose total is that amount.
+  const amountQuery = query ? parseFloat(query.replace(/,/g, '').replace(/^(rs\.?|₹)\s*/, '')) : NaN;
+  const matchesAmount = b => !isNaN(amountQuery) && Math.round(Number(b.total) || 0) === Math.round(amountQuery);
   let filtered = query
-    ? bills.filter(b => String(b.invoiceNo).includes(query) || (b.customerName || '').toLowerCase().includes(query) || (b.customerPhone || '').toLowerCase().includes(query))
+    ? bills.filter(b => String(b.invoiceNo).includes(query) || (b.customerName || '').toLowerCase().includes(query) || (b.customerPhone || '').toLowerCase().includes(query) || matchesAmount(b))
     : bills;
 
   if (billStatusFilter === 'paid') filtered = filtered.filter(b => b.paid);
