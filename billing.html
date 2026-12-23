@@ -1760,19 +1760,24 @@ function notifyBillSaved(invoiceNo, customerName, total){
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (AC){
+      // One long, deep tone that fades out smoothly (about 1.6 seconds).
       const ctx = new AC();
-      [660, 990].forEach((freq, i) => {
+      const now = ctx.currentTime;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.4, now + 0.05);
+      gain.gain.setValueAtTime(0.4, now + 0.4);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
+      gain.connect(ctx.destination);
+      [110, 165].forEach(freq => {
         const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
         osc.type = 'sine';
         osc.frequency.value = freq;
-        gain.gain.value = 0.25;
         osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(ctx.currentTime + i * 0.16);
-        osc.stop(ctx.currentTime + i * 0.16 + 0.14);
+        osc.start(now);
+        osc.stop(now + 1.6);
       });
-      setTimeout(() => { try { ctx.close(); } catch (e) {} }, 800);
+      setTimeout(() => { try { ctx.close(); } catch (e) {} }, 2000);
     }
   } catch (e) {}
   try { if (navigator.vibrate) navigator.vibrate([120, 80, 120]); } catch (e) {}
