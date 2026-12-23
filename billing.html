@@ -1159,6 +1159,12 @@ window.__switchView = function(){};
       <button type="button" class="chip" data-filter="dispatched">Dispatched</button>
       <button type="button" class="chip" data-filter="notdispatched">Not Dispatched</button>
     </div>
+    <div class="field" style="margin:4px 0 6px;">
+      <select id="bill-sort">
+        <option value="date-desc">Sort by date: newest first</option>
+        <option value="date-asc">Sort by date: oldest first</option>
+      </select>
+    </div>
     <div id="empty-bills">No bills saved yet.</div>
     <div id="bills-list"></div>
   </div>
@@ -1355,6 +1361,7 @@ const BILLS_PAGE = 60;
 let billsShownCount = BILLS_PAGE;
 let lastBillsValue = null;
 let billsViewKey = '';
+let billSortOrder = 'date-desc';
 const billsList = document.getElementById('bills-list');
 
 // ---- Shop settings ----
@@ -3231,7 +3238,7 @@ customerPickerSearch.addEventListener('input', renderCustomerPickerResults);
 // Bill History refreshes automatically, no manual refresh needed.
 function renderBillsList(){
   const query = billSearch.value.trim().toLowerCase();
-  const viewKey = query + '|' + billStatusFilter;
+  const viewKey = query + '|' + billStatusFilter + '|' + billSortOrder;
   if (viewKey !== billsViewKey){ billsViewKey = viewKey; billsShownCount = BILLS_PAGE; }
   // Amount search: "2153", "2,153" or "Rs. 2153" finds bills whose total is that amount.
   const amountQuery = query ? parseFloat(query.replace(/,/g, '').replace(/^(rs\.?|₹)\s*/, '')) : NaN;
@@ -3244,6 +3251,14 @@ function renderBillsList(){
   else if (billStatusFilter === 'due') filtered = filtered.filter(b => !b.paid);
   else if (billStatusFilter === 'dispatched') filtered = filtered.filter(b => b.dispatched);
   else if (billStatusFilter === 'notdispatched') filtered = filtered.filter(b => !b.dispatched);
+
+  // Sort by bill date (YYYY-MM-DD sorts correctly as text); same-day bills keep saved order.
+  const byDateThenSaved = (a, b) => {
+    const da = a.date || '', db = b.date || '';
+    if (da !== db) return da < db ? -1 : 1;
+    return (Number(a.id) || 0) - (Number(b.id) || 0);
+  };
+  filtered = filtered.slice().sort(billSortOrder === 'date-asc' ? byDateThenSaved : (a, b) => byDateThenSaved(b, a));
 
   billsList.innerHTML = '';
   emptyBills.style.display = filtered.length === 0 ? 'block' : 'none';
@@ -3405,6 +3420,10 @@ function renderBillsList(){
   });
 }
 billSearch.addEventListener('input', renderBillsList);
+document.getElementById('bill-sort').addEventListener('change', (e) => {
+  billSortOrder = e.target.value;
+  renderBillsList();
+});
 document.querySelectorAll('.bill-filter-chips .chip').forEach(chip => {
   chip.addEventListener('click', () => {
     billStatusFilter = chip.getAttribute('data-filter');
