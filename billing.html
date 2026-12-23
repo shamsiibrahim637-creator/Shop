@@ -1160,6 +1160,13 @@ window.__switchView = function(){};
       <button type="button" class="chip" data-filter="notdispatched">Not Dispatched</button>
     </div>
     <div class="field" style="margin:4px 0 6px;">
+      <label>Show bills for one date</label>
+      <div style="display:flex; gap:8px;">
+        <input type="date" id="bill-date-filter" style="flex:1;">
+        <button type="button" class="btn btn-outline" id="bill-date-clear" style="flex:0 0 auto;">Show all</button>
+      </div>
+    </div>
+    <div class="field" style="margin:4px 0 6px;">
       <select id="bill-sort">
         <option value="date-desc">Sort by date: newest first</option>
         <option value="date-asc">Sort by date: oldest first</option>
@@ -1362,6 +1369,7 @@ let billsShownCount = BILLS_PAGE;
 let lastBillsValue = null;
 let billsViewKey = '';
 let billSortOrder = 'date-desc';
+let billDateFilter = '';
 const billsList = document.getElementById('bills-list');
 
 // ---- Shop settings ----
@@ -3238,7 +3246,7 @@ customerPickerSearch.addEventListener('input', renderCustomerPickerResults);
 // Bill History refreshes automatically, no manual refresh needed.
 function renderBillsList(){
   const query = billSearch.value.trim().toLowerCase();
-  const viewKey = query + '|' + billStatusFilter + '|' + billSortOrder;
+  const viewKey = query + '|' + billStatusFilter + '|' + billSortOrder + '|' + billDateFilter;
   if (viewKey !== billsViewKey){ billsViewKey = viewKey; billsShownCount = BILLS_PAGE; }
   // Amount search: "2153", "2,153" or "Rs. 2153" finds bills whose total is that amount.
   const amountQuery = query ? parseFloat(query.replace(/,/g, '').replace(/^(rs\.?|₹)\s*/, '')) : NaN;
@@ -3251,6 +3259,8 @@ function renderBillsList(){
   else if (billStatusFilter === 'due') filtered = filtered.filter(b => !b.paid);
   else if (billStatusFilter === 'dispatched') filtered = filtered.filter(b => b.dispatched);
   else if (billStatusFilter === 'notdispatched') filtered = filtered.filter(b => !b.dispatched);
+
+  if (billDateFilter) filtered = filtered.filter(b => b.date === billDateFilter);
 
   // Sort by bill date (YYYY-MM-DD sorts correctly as text); same-day bills keep saved order.
   const byDateThenSaved = (a, b) => {
@@ -3420,6 +3430,15 @@ function renderBillsList(){
   });
 }
 billSearch.addEventListener('input', renderBillsList);
+document.getElementById('bill-date-filter').addEventListener('change', (e) => {
+  billDateFilter = e.target.value || '';
+  renderBillsList();
+});
+document.getElementById('bill-date-clear').addEventListener('click', () => {
+  billDateFilter = '';
+  document.getElementById('bill-date-filter').value = '';
+  renderBillsList();
+});
 document.getElementById('bill-sort').addEventListener('change', (e) => {
   billSortOrder = e.target.value;
   renderBillsList();
