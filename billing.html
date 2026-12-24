@@ -2362,11 +2362,97 @@ async function freshBills(){
   return r && r.value ? JSON.parse(r.value) : [];
 }
 let lastSavedMadeBy = null;
+// ---- Fast save: the bill appears at once on this phone, then syncs to the cloud in the background ----
+// Bills waiting to reach the cloud are kept on the phone (localStorage) and retried until they succeed.
+const PENDING_SAVES_KEY = 'pending-bill-saves';
+let pendingSaves = [];
+let customersDirty = false;
+let syncRunning = null;
+let syncRetryTimer = null;
+let syncRetryDelay = 5000;
+
+function loadPendingSaves(){
+  try { const raw = localStorage.getItem(PENDING_SAVES_KEY); pendingSaves = raw ? JSON.parse(raw) : []; }
+  catch (e) { pendingSaves = []; }
+}
+function storePendingSaves(){
+  try { localStorage.setItem(PENDING_SAVES_KEY, JSON.stringify(pendingSaves)); }
+  catch (e) { console.error('Could not keep a local copy of pending bills:', e); }
+}
+
+async function syncPendingSaves(){
+  if (syncRunning) return syncRunning;
+  if (!pendingSaves.length) return;
+  clearTimeout(syncRetryTimer);
+  syncRunning = (async () => {
+    let failed = false;
+    billSaving = true; // other bill-list writers (purge, refresh) wait for this sync
+    try {
+      if (billMigrationPromise) await billMigrationPromise;
+      const snapshot = pendingSaves.slice();
+      setSyncStatus('Syncing to cloud… (' + snapshot.length + ' waiting)');
+
+      // Start from the latest cloud copy, then apply every waiting bill in order.
+      let list = await freshBills();
+      let counterNo = 0;
+      snapshot.forEach(job => {
+        const idx = list.findIndex(b => b.id === job.bill.id);
+        if (job.wasEditing){
+          if (idx !== -1) list[idx] = job.bill; else list.push(job.bill);
+        } else if (idx === -1){
+          list.unshift(job.bill);
+        } else {
+          list[idx] = job.bill;
+        }
+        if (!job.wasEditing) counterNo = Math.max(counterNo, job.nextNo);
+      });
+      list = await stripBillPhotos(list);
+
+      const writes = [storage.set('all-bills', JSON.stringify(list))];
+      if (counterNo){
+        const cur = await getNextInvoiceNo();
+        writes.push(storage.set('invoice-counter', String(Math.max(counterNo, cur))));
+      }
+      const lastMadeBy = snapshot.map(j => j.billMadeBy).filter(Boolean).pop();
+      if (lastMadeBy) writes.push(storage.set('last-bill-made-by', lastMadeBy));
+      if (customersDirty && customersLoaded){
+        writes.push(saveCustomersToCloud().then(() => { customersDirty = false; }));
+      }
+      await Promise.all(writes);
+
+      bills = list;
+      if (lastMadeBy) lastSavedMadeBy = lastMadeBy;
+      pendingSaves = pendingSaves.slice(snapshot.length);
+      storePendingSaves();
+      syncRetryDelay = 5000;
+      renderBillsList();
+      const lastNo = snapshot[snapshot.length - 1].bill.invoiceNo;
+      setSyncStatus(pendingSaves.length
+        ? 'Synced ✓ — still syncing more bills…'
+        : 'Bill #' + lastNo + ' synced to cloud ✓');
+    } catch (err){
+      failed = true;
+      console.error('Sync failed, will retry:', err);
+      setSyncStatus('⚠️ Not synced yet — bills are saved on this phone and will sync when the connection is back.');
+      syncRetryTimer = setTimeout(() => syncPendingSaves(), syncRetryDelay);
+      syncRetryDelay = Math.min(syncRetryDelay * 2, 120000);
+    } finally {
+      billSaving = false;
+      syncRunning = null;
+    }
+    // Bills saved while this sync was running are picked up now.
+    if (!failed && pendingSaves.length) syncPendingSaves();
+  })();
+  return syncRunning;
+}
+
+function setSyncStatus(text){ billStatusMsg.textContent = text; }
+
 saveBillBtn.addEventListener('click', async () => {
-  if (billSaving) return; // ignore double-taps while a save is in progress
   if (currentItems.length === 0){ alert('Please add at least one item to the bill.'); return; }
   const { subtotal, discountPercent, discountAmount, packingAuto, packing, gstEnabled, gstPercent, gstAmount, transportName, total, advance, balance, roundOffEnabled, roundOff, oldBalance } = updateTotals();
   const prevBill = editingBillId ? (bills.find(b => b.id === editingBillId) || {}) : {};
+  const wasEditing = !!editingBillId;
 
   const bill = {
     id: editingBillId || Date.now(),
@@ -2398,57 +2484,39 @@ saveBillBtn.addEventListener('click', async () => {
     paid: !!prevBill.paid || (advance > 0 && balance <= 0),
     dispatched: !!prevBill.dispatched
   };
+  const nextNo = wasEditing ? bill.invoiceNo : bill.invoiceNo + 1;
 
-  billSaving = true;
-  const originalBtnText = saveBillBtn.textContent;
-  saveBillBtn.disabled = true;
-  saveBillBtn.textContent = '⏳ Saving...';
-  billStatusMsg.textContent = 'Saving bill...';
-  try {
-    if (billMigrationPromise) await billMigrationPromise;
-    // Read the invoice counter at the same time as photos upload.
-    const counterPromise = getNextInvoiceNo();
-
-    // Work on a copy — `bills` is only replaced once the save succeeds, so
-    // a failed save can be retried without losing or duplicating the bill.
-    let newBills = await freshBills(); // throws if the cloud can't be read -> bill is NOT saved, nothing overwritten
-    const wasEditing = !!editingBillId;
-    if (wasEditing){
-      const idx = newBills.findIndex(b => b.id === editingBillId);
-      if (idx !== -1) newBills[idx] = bill; else newBills.push(bill);
-    } else {
-      newBills.unshift(bill);
-    }
-    newBills = await stripBillPhotos(newBills); // uploads only brand-new photos
-
-    const currentCounter = await counterPromise;
-    const nextNo = wasEditing ? currentCounter : Math.max(bill.invoiceNo + 1, currentCounter);
-    const writes = [storage.set('all-bills', JSON.stringify(newBills))];
-    if (!wasEditing) writes.push(storage.set('invoice-counter', String(nextNo)));
-    if (bill.billMadeBy && bill.billMadeBy !== lastSavedMadeBy) writes.push(storage.set('last-bill-made-by', bill.billMadeBy));
-    // Remember this customer in the separate customer list (a hiccup here
-    // never blocks or fails the bill save itself).
-    if (!customersLoaded) await loadSavedCustomers();
-    if (customersLoaded && upsertCustomer(savedCustomers, bill.customerName, bill.customerPhone, bill.customerAddress, Date.now(), bill.customerGstin, bill.transportName)){
-      writes.push(saveCustomersToCloud().catch(e => console.error('Customer list not updated:', e)));
-    }
-    await Promise.all(writes);
-
-    bills = newBills;
-    if (bill.billMadeBy) lastSavedMadeBy = bill.billMadeBy;
-    renderBillsList();
-    resetBillForm(nextNo);
-    billStatusMsg.textContent = 'Bill saved ✓';
-    notifyBillSaved(bill.invoiceNo, bill.customerName, bill.total);
-  } catch (err) {
-    console.error(err);
-    billStatusMsg.textContent = '⚠️ Bill NOT saved — tap Save again.';
-    alert('The bill could not be saved. It is still on screen — tap Save Bill again to retry.');
-  } finally {
-    billSaving = false;
-    saveBillBtn.disabled = false;
-    saveBillBtn.textContent = originalBtnText;
+  // Show the bill on this phone straight away.
+  const nextList = bills.slice();
+  if (wasEditing){
+    const idx = nextList.findIndex(b => b.id === editingBillId);
+    if (idx !== -1) nextList[idx] = bill; else nextList.push(bill);
+  } else {
+    nextList.unshift(bill);
   }
+  bills = nextList;
+
+  // Remember the customer on this phone; it is written to the cloud in the background.
+  if (!customersLoaded) await loadSavedCustomers();
+  if (customersLoaded && upsertCustomer(savedCustomers, bill.customerName, bill.customerPhone, bill.customerAddress, Date.now(), bill.customerGstin, bill.transportName)){
+    customersDirty = true;
+  }
+
+  pendingSaves.push({ bill, wasEditing, nextNo, billMadeBy: bill.billMadeBy });
+  storePendingSaves();
+  renderBillsList();
+  resetBillForm(nextNo);
+  notifyBillSaved(bill.invoiceNo, bill.customerName, bill.total);
+  setSyncStatus('Bill saved ✓ — syncing to cloud…');
+  syncPendingSaves();
+});
+
+// Pick up anything still waiting from a previous visit, and retry when the internet returns.
+loadPendingSaves();
+if (pendingSaves.length) setTimeout(() => syncPendingSaves(), 1500);
+window.addEventListener('online', () => { if (pendingSaves.length) syncPendingSaves(); });
+window.addEventListener('beforeunload', (e) => {
+  if (pendingSaves.length){ e.preventDefault(); e.returnValue = ''; }
 });
 
 clearBillBtn.addEventListener('click', async () => {
