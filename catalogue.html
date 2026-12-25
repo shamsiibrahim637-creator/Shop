@@ -4436,25 +4436,34 @@ async function uploadPdfToDrive(blob, name, cat){
   let note = '';
   if (saved && saved.fileId){
     const mp = driveMultipart({ name }, blob);
-    const r = await driveFetch('https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(saved.fileId) + '?uploadType=multipart&fields=id,webViewLink,trashed', { method: 'PATCH', headers: mp.headers, body: mp.body });
+    const r = await driveFetch('https://www.googleapis.com/upload/drive/v3/files/' + encodeURIComponent(saved.fileId) + '?uploadType=multipart&fields=id,webViewLink,trashed,modifiedTime,size', { method: 'PATCH', headers: mp.headers, body: mp.body });
     if (r.ok){
       const j = await r.json();
-      if (!j.trashed){ saved.link = j.webViewLink || saved.link; saved.updated = Date.now(); await storage.set(driveKey(cat.id), JSON.stringify(saved)); return Object.assign({ replaced: true }, saved); }
+      if (!j.trashed){
+        // Check Drive really changed the file: its "last modified" time must move forward.
+        const unchanged = !!saved.modifiedTime && j.modifiedTime === saved.modifiedTime;
+        saved.link = j.webViewLink || saved.link;
+        saved.updated = Date.now();
+        saved.modifiedTime = j.modifiedTime || saved.modifiedTime;
+        await storage.set(driveKey(cat.id), JSON.stringify(saved));
+        if (unchanged) throw new Error('Drive accepted the upload but the file did not change (same last-modified time). Check the link under the buttons, or ask for help.');
+        return Object.assign({ replaced: true, modifiedTime: j.modifiedTime, size: j.size }, saved);
+      }
       note = 'The old Drive file was in the Bin, so a new file was made — please share this NEW link.';
-    } else if (r.status === 404 || r.status === 403){
+    } else if (r.status === 404){
       note = 'The old Drive file was deleted, so a new file was made — please share this NEW link.';
     } else {
       throw new Error('Google Drive said: ' + r.status + ' ' + (await r.text()).slice(0, 160));
     }
   }
   const mp = driveMultipart({ name, mimeType: 'application/pdf' }, blob);
-  const r = await driveFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', { method: 'POST', headers: mp.headers, body: mp.body });
+  const r = await driveFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink,modifiedTime', { method: 'POST', headers: mp.headers, body: mp.body });
   if (!r.ok) throw new Error('Google Drive said: ' + r.status + ' ' + (await r.text()).slice(0, 160));
   const j = await r.json();
   // anyone with the link can view (needed for customers)
   const pr = await driveFetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(j.id) + '/permissions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'reader', type: 'anyone' }) });
   if (!pr.ok) note = (note ? note + ' ' : '') + 'Could not make it public automatically — in Drive, set Share → "Anyone with the link".';
-  const info = { fileId: j.id, link: j.webViewLink || ('https://drive.google.com/file/d/' + j.id + '/view'), updated: Date.now() };
+  const info = { fileId: j.id, link: j.webViewLink || ('https://drive.google.com/file/d/' + j.id + '/view'), updated: Date.now(), modifiedTime: j.modifiedTime || '' };
   await storage.set(driveKey(cat.id), JSON.stringify(info));
   return Object.assign({ created: true, note }, info);
 }
@@ -4491,7 +4500,8 @@ driveSaveBtn.addEventListener('click', () => {
     const { blob, name, cat } = await makePdfBlobForDrive();
     renderDriveInfo(null, '⏳ Uploading to Google Drive…');
     const info = await uploadPdfToDrive(blob, name, cat);
-    if (cat && cat.id === currentCatalogueId) renderDriveInfo(info, (info.replaced ? '✅ Drive file updated — same link as before.' : '✅ Saved to your Google Drive.') + (info.note ? ' ' + info.note : ''));
+    const driveTime = info.modifiedTime ? ' Drive shows changed at ' + new Date(info.modifiedTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + '.' : '';
+    if (cat && cat.id === currentCatalogueId) renderDriveInfo(info, (info.replaced ? '✅ Drive file updated — same link as before.' : '✅ Saved to your Google Drive.') + driveTime + (info.note ? ' ' + info.note : ''));
   }).catch(e => { console.error(e); renderDriveInfo(null, '⚠️ ' + (e && e.message ? e.message : e)); refreshDriveInfoLater(); })
     .finally(() => { driveSaveBtn.disabled = false; });
 });
