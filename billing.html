@@ -1740,48 +1740,48 @@ function renderProductResults(){
 }
 productSearch.addEventListener('input', renderProductResults);
 
-// ---- Search by photo: take a picture (or pick one) and show the catalogue products that look most like it ----
+// ---- Search by photo: an image-recognition model (MobileNet, runs on the phone) compares
+// the photo with the catalogue photos. Loaded only the first time it is used. ----
 const photoSearchBtn = document.getElementById('photo-search-btn');
 const photoSearchInput = document.getElementById('photo-search-input');
 const photoSearchStatus = document.getElementById('photo-search-status');
-const photoFeatureCache = new Map(); // product photo -> fingerprint (computed once)
+const photoEmbeddingCache = new Map(); // product photo -> normalised embedding (kept while the page is open)
+let photoModelPromise = null;
 
+function photoLoadScript(src){
+  return new Promise((ok, fail) => {
+    const sc = document.createElement('script');
+    sc.src = src; sc.async = true;
+    sc.onload = () => ok(); sc.onerror = () => fail(new Error('Could not load ' + src));
+    document.head.appendChild(sc);
+  });
+}
 function photoLoadImage(src){
   return new Promise((ok, fail) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => fail(new Error('image')); im.src = src; });
 }
-// Fingerprint = average colour of 8x8 blocks (colour layout) + a 16x16 brightness grid (shape)
-async function photoFingerprint(src){
-  const im = await photoLoadImage(src);
-  const c = document.createElement('canvas');
-  c.width = 32; c.height = 32;
-  const g = c.getContext('2d', { willReadFrequently: true });
-  g.drawImage(im, 0, 0, 32, 32);
-  const d = g.getImageData(0, 0, 32, 32).data;
-  const colour = [];
-  for (let by = 0; by < 8; by++) for (let bx = 0; bx < 8; bx++){
-    let r = 0, gr = 0, b = 0, n = 0;
-    for (let y = by * 4; y < by * 4 + 4; y++) for (let x = bx * 4; x < bx * 4 + 4; x++){
-      const i = (y * 32 + x) * 4; r += d[i]; gr += d[i + 1]; b += d[i + 2]; n++;
-    }
-    colour.push(r / n, gr / n, b / n);
+function photoGetModel(){
+  if (!photoModelPromise){
+    photoModelPromise = (async () => {
+      if (!window.tf) await photoLoadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js');
+      if (!window.mobilenet) await photoLoadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js');
+      return await window.mobilenet.load({ version: 2, alpha: 1.0 });
+    })().catch(err => { photoModelPromise = null; throw err; });
   }
-  const bright = [];
-  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++){
-    const i = ((y * 2) * 32 + x * 2) * 4; bright.push((d[i] + d[i + 1] + d[i + 2]) / 3);
-  }
-  return { colour, bright };
+  return photoModelPromise;
 }
-// Lower = more alike
-function photoDistance(a, b){
-  let dc = 0;
-  for (let i = 0; i < a.colour.length; i++) dc += Math.abs(a.colour[i] - b.colour[i]);
-  dc /= a.colour.length * 255;
-  const ma = a.bright.reduce((s, v) => s + v, 0) / a.bright.length;
-  const mb = b.bright.reduce((s, v) => s + v, 0) / b.bright.length;
-  let ds = 0;
-  for (let i = 0; i < a.bright.length; i++) ds += Math.abs((a.bright[i] - ma) - (b.bright[i] - mb));
-  ds /= a.bright.length * 255;
-  return dc * 0.6 + ds * 0.4;
+// Turns one picture into a list of numbers that describes what it shows
+async function photoEmbed(net, img){
+  const t = net.infer(img, true);
+  const arr = Float32Array.from(await t.data());
+  t.dispose();
+  let n = 0; for (let i = 0; i < arr.length; i++) n += arr[i] * arr[i];
+  n = Math.sqrt(n) || 1;
+  for (let i = 0; i < arr.length; i++) arr[i] /= n;
+  return arr;
+}
+function photoSimilarity(a, b){
+  let d = 0; for (let i = 0; i < a.length; i++) d += a[i] * b[i];
+  return d; // closer to 1 = more alike
 }
 function photoReadFile(file){
   return new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = fail; r.readAsDataURL(file); });
@@ -1796,25 +1796,28 @@ photoSearchInput.addEventListener('change', async () => {
     photoSearchStatus.textContent = '⏳ Products are still loading. Try again in a moment.';
     return;
   }
-  photoSearchStatus.textContent = '⏳ Comparing with your product photos…';
   try {
-    const query = await photoFingerprint(await photoReadFile(file));
-    const best = new Map(); // product name -> closest distance
+    photoSearchStatus.textContent = '⏳ Loading the photo recognition (first time only, needs internet)…';
+    const net = await photoGetModel();
+    const queryImg = await photoLoadImage(await photoReadFile(file));
+    const query = await photoEmbed(net, queryImg);
+
+    const best = new Map(); // product name -> best similarity
     let checked = 0;
     for (const p of catalogueProducts){
       if (!p.photo) continue;
-      let f = photoFeatureCache.get(p.photo);
-      if (!f){
-        try { f = await photoFingerprint(p.photo); photoFeatureCache.set(p.photo, f); }
-        catch (e) { continue; }
+      let e = photoEmbeddingCache.get(p.photo);
+      if (!e){
+        try { e = await photoEmbed(net, await photoLoadImage(p.photo)); photoEmbeddingCache.set(p.photo, e); }
+        catch (err) { continue; }
       }
-      const dist = photoDistance(query, f);
+      const sim = photoSimilarity(query, e);
       const cur = best.get(p.name);
-      if (cur === undefined || dist < cur) best.set(p.name, dist);
+      if (cur === undefined || sim > cur) best.set(p.name, sim);
       checked++;
-      if (checked % 25 === 0) photoSearchStatus.textContent = '⏳ Comparing… ' + checked + ' photos checked';
+      if (checked % 20 === 0) photoSearchStatus.textContent = '⏳ Comparing… ' + checked + ' photos checked';
     }
-    const ranked = [...best.entries()].sort((a, b) => a[1] - b[1]).slice(0, 8).map(e => e[0]);
+    const ranked = [...best.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(e => e[0]);
     productSearch.value = '';
     productResults.innerHTML = '';
     if (!ranked.length){
@@ -1822,10 +1825,10 @@ photoSearchInput.addEventListener('change', async () => {
       return;
     }
     ranked.forEach(name => productResults.appendChild(buildProductCard(name, catalogueProducts.filter(x => x.name === name))));
-    photoSearchStatus.textContent = 'Closest matches by photo — tap the right product. (Photo search is a guide; check the product before adding.)';
+    photoSearchStatus.textContent = 'Closest matches by photo — check the product before adding it.';
   } catch (err) {
     console.error(err);
-    photoSearchStatus.textContent = 'Could not read that photo. Try again, or search by name.';
+    photoSearchStatus.textContent = 'Photo search could not start (check your internet, then try again). You can still search by name.';
   }
 });
 
