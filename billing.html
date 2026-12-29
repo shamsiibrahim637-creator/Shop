@@ -1041,6 +1041,11 @@ window.__switchView = function(){};
         <div id="voice-status" style="font-family:Arial,sans-serif; font-size:13px; font-weight:600; color:var(--brass-light); margin-top:6px;"></div>
       </div>
       <div class="field">
+        <button type="button" id="photo-search-btn" class="btn btn-full">📷 Search by photo</button>
+        <input type="file" id="photo-search-input" accept="image/*" capture="environment" style="display:none">
+        <div id="photo-search-status" style="font-family:Arial,sans-serif; font-size:13px; font-weight:600; color:var(--brass-light); margin-top:6px;"></div>
+      </div>
+      <div class="field">
         <label>🔍 Search product</label>
         <input type="text" id="product-search" placeholder="Search by name or size code...">
       </div>
@@ -1734,6 +1739,95 @@ function renderProductResults(){
   });
 }
 productSearch.addEventListener('input', renderProductResults);
+
+// ---- Search by photo: take a picture (or pick one) and show the catalogue products that look most like it ----
+const photoSearchBtn = document.getElementById('photo-search-btn');
+const photoSearchInput = document.getElementById('photo-search-input');
+const photoSearchStatus = document.getElementById('photo-search-status');
+const photoFeatureCache = new Map(); // product photo -> fingerprint (computed once)
+
+function photoLoadImage(src){
+  return new Promise((ok, fail) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => fail(new Error('image')); im.src = src; });
+}
+// Fingerprint = average colour of 8x8 blocks (colour layout) + a 16x16 brightness grid (shape)
+async function photoFingerprint(src){
+  const im = await photoLoadImage(src);
+  const c = document.createElement('canvas');
+  c.width = 32; c.height = 32;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(im, 0, 0, 32, 32);
+  const d = g.getImageData(0, 0, 32, 32).data;
+  const colour = [];
+  for (let by = 0; by < 8; by++) for (let bx = 0; bx < 8; bx++){
+    let r = 0, gr = 0, b = 0, n = 0;
+    for (let y = by * 4; y < by * 4 + 4; y++) for (let x = bx * 4; x < bx * 4 + 4; x++){
+      const i = (y * 32 + x) * 4; r += d[i]; gr += d[i + 1]; b += d[i + 2]; n++;
+    }
+    colour.push(r / n, gr / n, b / n);
+  }
+  const bright = [];
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++){
+    const i = ((y * 2) * 32 + x * 2) * 4; bright.push((d[i] + d[i + 1] + d[i + 2]) / 3);
+  }
+  return { colour, bright };
+}
+// Lower = more alike
+function photoDistance(a, b){
+  let dc = 0;
+  for (let i = 0; i < a.colour.length; i++) dc += Math.abs(a.colour[i] - b.colour[i]);
+  dc /= a.colour.length * 255;
+  const ma = a.bright.reduce((s, v) => s + v, 0) / a.bright.length;
+  const mb = b.bright.reduce((s, v) => s + v, 0) / b.bright.length;
+  let ds = 0;
+  for (let i = 0; i < a.bright.length; i++) ds += Math.abs((a.bright[i] - ma) - (b.bright[i] - mb));
+  ds /= a.bright.length * 255;
+  return dc * 0.6 + ds * 0.4;
+}
+function photoReadFile(file){
+  return new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = fail; r.readAsDataURL(file); });
+}
+
+photoSearchBtn.addEventListener('click', () => photoSearchInput.click());
+photoSearchInput.addEventListener('change', async () => {
+  const file = photoSearchInput.files && photoSearchInput.files[0];
+  photoSearchInput.value = '';
+  if (!file) return;
+  if (!catalogueProducts.length){
+    photoSearchStatus.textContent = '⏳ Products are still loading. Try again in a moment.';
+    return;
+  }
+  photoSearchStatus.textContent = '⏳ Comparing with your product photos…';
+  try {
+    const query = await photoFingerprint(await photoReadFile(file));
+    const best = new Map(); // product name -> closest distance
+    let checked = 0;
+    for (const p of catalogueProducts){
+      if (!p.photo) continue;
+      let f = photoFeatureCache.get(p.photo);
+      if (!f){
+        try { f = await photoFingerprint(p.photo); photoFeatureCache.set(p.photo, f); }
+        catch (e) { continue; }
+      }
+      const dist = photoDistance(query, f);
+      const cur = best.get(p.name);
+      if (cur === undefined || dist < cur) best.set(p.name, dist);
+      checked++;
+      if (checked % 25 === 0) photoSearchStatus.textContent = '⏳ Comparing… ' + checked + ' photos checked';
+    }
+    const ranked = [...best.entries()].sort((a, b) => a[1] - b[1]).slice(0, 8).map(e => e[0]);
+    productSearch.value = '';
+    productResults.innerHTML = '';
+    if (!ranked.length){
+      photoSearchStatus.textContent = 'No product photos to compare. Try searching by name instead.';
+      return;
+    }
+    ranked.forEach(name => productResults.appendChild(buildProductCard(name, catalogueProducts.filter(x => x.name === name))));
+    photoSearchStatus.textContent = 'Closest matches by photo — tap the right product. (Photo search is a guide; check the product before adding.)';
+  } catch (err) {
+    console.error(err);
+    photoSearchStatus.textContent = 'Could not read that photo. Try again, or search by name.';
+  }
+});
 
 // ---- Alert when a product is added to the bill: banner at the top, short beep, vibrate ----
 let itemToastTimer = null;
