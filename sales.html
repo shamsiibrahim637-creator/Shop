@@ -4,6 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#050505">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sales">
+<link rel="manifest" href="sales.webmanifest">
+<link rel="apple-touch-icon" href="billing-icon-192.png">
 <title>Sales Report</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📊</text></svg>">
 <script src="https://www.gstatic.com/firebasejs/10.13.1/firebase-app-compat.js"></script>
@@ -38,7 +43,11 @@
 <body>
 <header>
   <h1>📊 Sales Report</h1>
-  <button type="button" id="refresh-btn">↻ Refresh</button>
+  <div class="row" style="margin:0;">
+    <button type="button" id="install-btn" style="display:none; background:#f0c341; color:#000; border:none; font-weight:800;">📲 Add to Home Screen</button>
+    <button type="button" id="import-btn">📥 Add old bills</button>
+    <button type="button" id="refresh-btn">↻ Refresh</button>
+  </div>
 </header>
 <main>
   <div id="lock" class="lock" style="display:none">
@@ -372,6 +381,74 @@ $('sort-amount').addEventListener('click', () => setSort('amount'));
 $('refresh-btn').addEventListener('click', async () => {
   try { await loadData(); render(); } catch (err){ console.error(err); $('status').textContent = '⚠️ Could not refresh.'; }
 });
+
+// ---- Add existing bills (last 15 days etc.) to the sales log. Safe to run again: each bill's lines are replaced, never added twice. ----
+function salesKeyFor(date){ return 'sales-' + String(date || todayStr()).slice(0, 7); }
+async function writeSalesLines(bills){
+  const byMonth = new Map();
+  bills.forEach(b => {
+    const key = salesKeyFor(b.date);
+    if (!byMonth.has(key)) byMonth.set(key, []);
+    byMonth.get(key).push(b);
+  });
+  for (const [key, billsInMonth] of byMonth){
+    const r = await storage.get(key);
+    let lines = r && r.value ? JSON.parse(r.value) : [];
+    const ids = new Set(billsInMonth.map(b => b.id));
+    lines = lines.filter(l => !ids.has(l.billId));
+    billsInMonth.forEach(b => {
+      (b.items || []).forEach(it => {
+        const qty = Number(it.qty) || 0;
+        lines.push({ billId: b.id, invoiceNo: b.invoiceNo, date: b.date, name: it.name || '', size: it.size || '', qty, amount: Math.round(qty * (Number(it.rate) || 0) * 100) / 100, customer: b.customerName || '' });
+      });
+    });
+    await storage.set(key, JSON.stringify(lines));
+  }
+}
+$('import-btn').addEventListener('click', async () => {
+  $('import-btn').disabled = true;
+  $('status').textContent = '⏳ Adding bills to the sales log…';
+  try {
+    const r = await storage.get('all-bills');
+    const list = r && r.value ? JSON.parse(r.value) : [];
+    const valid = list.filter(b => b && b.id && Array.isArray(b.items) && b.items.length);
+    if (!valid.length){ $('status').textContent = 'No bills found to add.'; return; }
+    await writeSalesLines(valid);
+    await loadData();
+    render();
+    $('status').textContent = '✅ Added ' + valid.length + ' bill(s) to the sales log.';
+  } catch (err){
+    console.error(err);
+    $('status').textContent = '⚠️ Could not add the bills. Check the internet and try again.';
+  } finally { $('import-btn').disabled = false; }
+});
+
+// ---- "Add to Home Screen" (same behaviour as the Billing app) ----
+(function(){
+  const btn = $('install-btn');
+  const standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone;
+  if (standalone) btn.style.display = 'none';
+  let deferred = null;
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e; btn.style.display = ''; });
+  window.addEventListener('appinstalled', () => { deferred = null; btn.style.display = 'none'; });
+  btn.addEventListener('click', async () => {
+    if (deferred){
+      deferred.prompt();
+      try { await deferred.userChoice; } catch (e) {}
+      deferred = null;
+      return;
+    }
+    if (location.protocol !== 'https:'){
+      alert('To add this page to your home screen, open it from its web address (your GitHub link), not from a downloaded file.');
+      return;
+    }
+    alert('Your phone didn\'t offer the quick install, so add it from the browser menu:\n\n• Chrome: tap ⋮ (top-right) → "Add to Home screen" (or "Install app")\n• Samsung Internet: tap ☰ → "Add page to" → "Home screen"');
+  });
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')){
+    navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker not registered:', err));
+  }
+})();
+
 start();
 })();
 </script>
