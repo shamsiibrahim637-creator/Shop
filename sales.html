@@ -75,12 +75,7 @@
     </div>
     <h2>📦 By category</h2>
     <div id="cat-summary"></div>
-    <h2>🏆 Best sellers</h2>
-    <div id="best"></div>
-    <h2>🐢 Slow movers — not sold in this period</h2>
-    <div id="slow"></div>
-    <h2>📉 Lowest sellers (sold, but only a little)</h2>
-    <div id="low"></div>
+    <div id="cat-blocks"></div>
   </div>
 </main>
 
@@ -385,22 +380,30 @@ function render(){
   const notSoldF = catalogueNames.filter(n => !soldNames.has(n) && inCat((productInfo.get(n) || {}).cat));
   $('c-slow').textContent = notSoldF.length;
 
-  // Best sellers
-  const ranked = soldF.filter(o => match(o.name)).sort((a, b) => sortBy === 'amount' ? (b.amount - a.amount) || (b.qty - a.qty) : (b.qty - a.qty) || (b.amount - a.amount));
-  $('best').innerHTML = ranked.length ? '<table><tr><th>Product</th><th>Category</th><th class="num">Qty</th><th class="num">Amount</th><th class="num">Bills</th><th>Last sold</th></tr>' +
-    ranked.slice(0, 30).map(o => '<tr><td>' + photoOf(o.name) + esc(o.name) + '</td><td>' + esc(o.cat) + '</td><td class="num">' + o.qty + '</td><td class="num">' + money(o.amount) + '</td><td class="num">' + o.bills.size + '</td><td>' + dmy(o.last) + '</td></tr>').join('') +
-    '</table>' : '<div class="empty">No sales in this period' + (catFilter ? ' for ' + esc(catFilter) : '') + '.</div>';
-
-  // Slow movers: in the catalogue, nothing sold in this period
-  const slow = notSoldF.filter(match);
-  $('slow').innerHTML = slow.length ? '<table><tr><th>Product</th><th>Category</th></tr>' + slow.slice(0, 200).map(n => '<tr><td>' + photoOf(n) + esc(n) + '</td><td>' + esc((productInfo.get(n) || {}).cat || '') + '</td></tr>').join('') + '</table>' +
-    (slow.length > 200 ? '<div class="empty">Showing 200 of ' + slow.length + '.</div>' : '') : '<div class="empty">Every product sold in this period.</div>';
-
-  // Lowest sellers among those that did sell
-  const low = [...soldF].filter(o => match(o.name)).sort((a, b) => (a.qty - b.qty) || (a.amount - b.amount)).slice(0, 10);
-  $('low').innerHTML = low.length ? '<table><tr><th>Product</th><th>Category</th><th class="num">Qty</th><th class="num">Amount</th><th>Last sold</th></tr>' +
-    low.map(o => '<tr><td>' + photoOf(o.name) + esc(o.name) + '</td><td>' + esc(o.cat) + '</td><td class="num">' + o.qty + '</td><td class="num">' + money(o.amount) + '</td><td>' + dmy(o.last) + '</td></tr>').join('') +
-    '</table>' : '<div class="empty">Nothing to show.</div>';
+  // One block per category: best sellers, lowest sellers and slow movers
+  const blockCats = catFilter ? [catFilter] : (cats.length ? cats : ['Other']);
+  const tableOf = (head, rows) => '<table><tr>' + head + '</tr>' + rows + '</table>';
+  const saleRow = o => '<tr><td>' + photoOf(o.name) + esc(o.name) + '</td><td class="num">' + o.qty + '</td><td class="num">' + money(o.amount) + '</td><td class="num">' + o.bills.size + '</td><td>' + dmy(o.last) + '</td></tr>';
+  const saleHead = '<th>Product</th><th class="num">Qty</th><th class="num">Amount</th><th class="num">Bills</th><th>Last sold</th>';
+  const blocks = blockCats.map(c => {
+    const of = sold.filter(o => (o.cat || 'Other') === c && match(o.name));
+    const best = [...of].sort((x, y) => sortBy === 'amount' ? (y.amount - x.amount) || (y.qty - x.qty) : (y.qty - x.qty) || (y.amount - x.amount)).slice(0, 5);
+    const low = [...of].sort((x, y) => (x.qty - y.qty) || (x.amount - y.amount)).slice(0, 5);
+    const slow = [...productInfo.entries()].filter(([n, v]) => (v.cat || 'Other') === c && !soldNames.has(n) && match(n)).map(([n]) => n).sort();
+    const qty = of.reduce((t, o) => t + o.qty, 0);
+    const amt = of.reduce((t, o) => t + o.amount, 0);
+    return '<div style="margin-bottom:26px;">' +
+      '<h2 style="font-size:18px;">' + esc(c) + '</h2>' +
+      '<div class="cards" style="margin-top:0;"><div class="card"><span>Items sold</span><b>' + qty + '</b></div><div class="card"><span>Sales</span><b>' + money(amt) + '</b></div><div class="card"><span>Not sold</span><b>' + slow.length + '</b></div></div>' +
+      '<h2>🏆 Best sellers</h2>' +
+      (best.length ? tableOf(saleHead, best.map(saleRow).join('')) : '<div class="empty">No sales in this period.</div>') +
+      '<h2>📉 Lowest sellers (sold, but only a little)</h2>' +
+      (low.length ? tableOf(saleHead, low.map(saleRow).join('')) : '<div class="empty">Nothing sold.</div>') +
+      '<h2>🐢 Slow movers — not sold in this period</h2>' +
+      (slow.length ? tableOf('<th>Product</th>', slow.slice(0, 100).map(n => '<tr><td>' + photoOf(n) + esc(n) + '</td></tr>').join('')) + (slow.length > 100 ? '<div class="empty">Showing 100 of ' + slow.length + '.</div>' : '') : '<div class="empty">Every product sold in this period.</div>') +
+      '</div>';
+  });
+  $('cat-blocks').innerHTML = blocks.length ? blocks.join('') : '<div class="empty">No products yet.</div>';
 }
 
 $('cat-chips').addEventListener('click', e => {
