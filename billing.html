@@ -1471,10 +1471,10 @@ async function readCloudCatalogueProducts(onBatch){
         if (item.outOfStock) return;
         const vars = item.variations && item.variations.length ? item.variations : [{}];
         // a product with types (e.g. AC-42 BEST BATSMAN / BEST BOWLER) shows each type separately
-        const looks = [{ name: item.name + (Array.isArray(item.types) && item.types.length && item.mainTypeName ? ' ' + item.mainTypeName : ''), photo: item.thumb || item.dataUrl || '', vars }]
-          .concat((Array.isArray(item.types) ? item.types : []).filter(t => t && t.name).map(t => ({ name: item.name + ' ' + t.name, photo: t.thumb || item.thumb || '', vars: Array.isArray(t.variations) && t.variations.length ? t.variations : vars })));
+        const looks = [{ name: item.name + (Array.isArray(item.types) && item.types.length && item.mainTypeName ? ' ' + item.mainTypeName : ''), photo: item.thumb || item.dataUrl || '', vars, pid: String(item.id) }]
+          .concat((Array.isArray(item.types) ? item.types : []).filter(t => t && t.name).map(t => ({ name: item.name + ' ' + t.name, photo: t.thumb || item.thumb || '', vars: Array.isArray(t.variations) && t.variations.length ? t.variations : vars, pid: String(item.id) + '~' + t.id })));
         const out = [];
-        looks.forEach(lk => lk.vars.filter(v => !v.outOfStock).forEach(v => out.push({ name: lk.name, code: v.code || '', inch: v.inch || '', dim: v.dim || '', price: v.price || '', catalogueName: cat.name, tagColor: cat.tagColor || '', photo: lk.photo })));
+        looks.forEach(lk => lk.vars.filter(v => !v.outOfStock).forEach(v => out.push({ name: lk.name, pid: lk.pid || '', code: v.code || '', inch: v.inch || '', dim: v.dim || '', price: v.price || '', catalogueName: cat.name, tagColor: cat.tagColor || '', photo: lk.photo })));
         products.push(...out);
         if (onBatch && out.length){ try { onBatch(out); } catch (e) {} }
       })));
@@ -1708,7 +1708,7 @@ function buildProductCard(name, variants){
       const qty = Math.max(1, parseInt(qtyInput.value, 10) || 1);
       const rate = parseFloat(rateInput.value) || 0;
       const sizeLabel = [v.code, v.inch ? v.inch + '"' : '', v.dim ? '(' + v.dim + ')' : ''].filter(Boolean).join(' ');
-      currentItems.push({ name, size: sizeLabel, qty, rate, photo: v.photo || photo || '', catalogue: catName, tagColor });
+      currentItems.push({ name, size: sizeLabel, qty, rate, photo: v.photo || photo || '', catalogue: catName, tagColor, pid: v.pid || '' });
       notifyItemAdded(name, sizeLabel, qty);
       renderBillItems();
       billStatusMsg.textContent = '1 size added to the bill — keep searching to add more items.';
@@ -2026,7 +2026,7 @@ function addVoiceItems(text, alternatives){
   plan.items.forEach(it => {
     const p = it.p;
     const sizeLabel = [p.code, p.inch ? p.inch + '"' : '', p.dim ? '(' + p.dim + ')' : ''].filter(Boolean).join(' ');
-    currentItems.push({ name: p.name, size: sizeLabel, qty: it.qty, rate: parseFloat(p.price) || 0, photo: p.photo || '', catalogue: p.catalogueName || '', tagColor: p.tagColor || '' });
+    currentItems.push({ name: p.name, size: sizeLabel, qty: it.qty, rate: parseFloat(p.price) || 0, photo: p.photo || '', catalogue: p.catalogueName || '', tagColor: p.tagColor || '', pid: p.pid || '' });
     notifyItemAdded(p.name, sizeLabel, it.qty);
     added.push(it.qty + ' × ' + p.name + ' (' + (p.code || p.inch) + ')');
   });
@@ -2497,7 +2497,7 @@ async function writeSalesLines(jobs){
     billsInMonth.forEach(b => {
       (b.items || []).forEach(it => {
         const qty = Number(it.qty) || 0;
-        lines.push({ billId: b.id, invoiceNo: b.invoiceNo, date: b.date, name: it.name || '', size: it.size || '', catalogue: it.catalogue || '', qty, amount: Math.round(qty * (Number(it.rate) || 0) * 100) / 100, customer: b.customerName || '' });
+        lines.push({ billId: b.id, invoiceNo: b.invoiceNo, date: b.date, pid: it.pid || '', name: it.name || '', size: it.size || '', catalogue: it.catalogue || '', qty, amount: Math.round(qty * (Number(it.rate) || 0) * 100) / 100, customer: b.customerName || '' });
       });
     });
     await storage.set(key, JSON.stringify(lines));

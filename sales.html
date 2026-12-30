@@ -283,8 +283,9 @@ function periodStart(){
 function money(n){ return '₹' + (Math.round(Number(n) * 100) / 100).toLocaleString('en-IN'); }
 function dmy(s){ const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? m[3] + '/' + m[2] + '/' + m[1] : (s || ''); }
 
-let productInfo = new Map(); // product name -> { cat, photo }
-let catFilter = ''; // '' = all categories
+let catalogueEntries = []; // [{ key, name, cat, photo }] one per product (or product type)
+let catalogueByKey = new Map();
+let nameToKey = new Map(); // fallback for sales made before product ids were saved
 
 async function loadData(){
   $('status').textContent = '⏳ Reading the sales log…';
@@ -294,8 +295,9 @@ async function loadData(){
   rows.forEach(r => { try { const arr = JSON.parse(r.value); if (Array.isArray(arr)) salesLines.push(...arr); } catch (e) {} });
   $('status').textContent = '⏳ Reading products and photos… (' + salesLines.length + ' sale lines found)';
 
-  // Every product in the catalogue (including ones with no sales yet). Its category = the catalogue it is in; its photo = the catalogue photo.
-  productInfo = new Map();
+  // Catalogue is the source of truth: a product's current name, category, photo and code come from here,
+  // and sales are matched to it by its id, so renaming an item or changing its photo updates the report too.
+  catalogueEntries = []; catalogueByKey = new Map(); nameToKey = new Map();
   const listR = await withTimeout(catalogueStore.get('catalogue-list'), 25000, 'Reading the catalogue list');
   const cats = listR && listR.value ? JSON.parse(listR.value) : [];
   const perCat = await Promise.all(cats.map(async cat => {
@@ -304,33 +306,38 @@ async function loadData(){
     const items = await Promise.all(ids.map(id => catalogueStore.get('item:' + cat.id + ':' + id).catch(() => null)));
     return { cat, items };
   }));
+  const add = (key, name, cat, photo) => {
+    if (!name || catalogueByKey.has(key)) return;
+    const e = { key, name, cat: cat || '', photo: photo || '' };
+    catalogueEntries.push(e); catalogueByKey.set(key, e);
+    if (!nameToKey.has(name)) nameToKey.set(name, key);
+  };
   perCat.forEach(({ cat, items }) => {
     items.forEach(r => {
       if (!r || !r.value) return;
       let item; try { item = JSON.parse(r.value); } catch (e) { return; }
       if (!item || !item.name) return;
-      const types = Array.isArray(item.types) ? item.types.filter(t => t && t.name) : [];
+      const types = Array.isArray(item.types) ? item.types.filter(t => t && t.id && t.name) : [];
       const mainName = item.name + (types.length && item.mainTypeName ? ' ' + item.mainTypeName : '');
-      if (!productInfo.has(mainName)) productInfo.set(mainName, { cat: cat.name || '', photo: item.thumb || item.dataUrl || '' });
-      types.forEach(t => {
-        const n = item.name + ' ' + t.name;
-        if (!productInfo.has(n)) productInfo.set(n, { cat: cat.name || '', photo: t.thumb || item.thumb || item.dataUrl || '' });
-      });
+      add('pid:' + item.id, mainName, cat.name, item.thumb || item.dataUrl || '');
+      types.forEach(t => add('pid:' + item.id + '~' + t.id, item.name + ' ' + t.name, cat.name, t.thumb || item.thumb || item.dataUrl || ''));
     });
   });
-  catalogueNames = [...productInfo.keys()].sort();
+  catalogueEntries.sort((a, b) => a.name.localeCompare(b.name));
   $('status').textContent = salesLines.length
     ? ''
     : 'No sales recorded yet. Sales are logged when you save a bill in the Billing app (bills saved before the sales log was added are not included).';
 }
 
-function categoryOf(name, line){
-  return (line && line.catalogue) || (productInfo.get(name) || {}).cat || 'Other';
+// Which product a sale line belongs to: by its saved product id, else by name (older lines)
+function keyOf(line){
+  if (line.pid && catalogueByKey.has('pid:' + line.pid)) return 'pid:' + line.pid;
+  if (line.name && nameToKey.has(line.name)) return nameToKey.get(line.name);
+  return 'old:' + (line.pid || line.name || '(unnamed)');
 }
-function photoOf(name){
-  const p = (productInfo.get(name) || {}).photo;
-  return p
-    ? '<img src="' + esc(p) + '" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:6px;vertical-align:middle;margin-right:8px;border:1px solid #2a2a2a;">'
+function photoTag(photo){
+  return photo
+    ? '<img src="' + esc(photo) + '" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:6px;vertical-align:middle;margin-right:8px;border:1px solid #2a2a2a;">'
     : '<span style="display:inline-block;width:44px;height:44px;border:1px dashed #444;border-radius:6px;margin-right:8px;vertical-align:middle;"></span>';
 }
 
@@ -339,22 +346,26 @@ function render(){
   const today = todayStr();
   const lines = salesLines.filter(l => (!start || (l.date || '') >= start) && (l.date || '') <= today);
 
-  const byName = new Map();
+  // Totals per product (keyed by catalogue id)
+  const byKey = new Map();
   lines.forEach(l => {
-    const k = l.name || '(unnamed)';
-    const o = byName.get(k) || { name: k, cat: '', qty: 0, amount: 0, bills: new Set(), last: '' };
-    o.cat = o.cat || categoryOf(k, l);
+    const k = keyOf(l);
+    const cat = catalogueByKey.get(k);
+    const o = byKey.get(k) || {
+      key: k, name: cat ? cat.name : (l.name || '(unnamed)'), cat: cat ? cat.cat : (l.catalogue || 'Other'),
+      photo: cat ? cat.photo : '', qty: 0, amount: 0, bills: new Set(), last: ''
+    };
     o.qty += Number(l.qty) || 0;
     o.amount += Number(l.amount) || 0;
     o.bills.add(l.billId);
     if ((l.date || '') > o.last) o.last = l.date || '';
-    byName.set(k, o);
+    byKey.set(k, o);
   });
-  const sold = [...byName.values()];
-  const soldNames = new Set(byName.keys());
+  const sold = [...byKey.values()];
+  const soldKeys = new Set(byKey.keys());
 
-  // Category chips (from the catalogue names and any categories seen in sales)
-  const catSet = new Set([...productInfo.values()].map(v => v.cat).filter(Boolean));
+  // Category chips (from the catalogue and any categories seen in sales)
+  const catSet = new Set(catalogueEntries.map(e => e.cat).filter(Boolean));
   sold.forEach(o => { if (o.cat) catSet.add(o.cat); });
   const cats = [...catSet].sort();
   $('cat-chips').innerHTML = ['', ...cats].map(c =>
@@ -362,42 +373,40 @@ function render(){
   ).join('');
   if (catFilter && !catSet.has(catFilter)) catFilter = '';
 
-  // Category summary: every category, for the chosen period (not affected by chip or search)
+  // Category summary (every category, for the chosen period)
   const sumRows = (cats.length ? cats : ['Other']).map(c => {
     const of = sold.filter(o => (o.cat || 'Other') === c);
-    const qty = of.reduce((s, o) => s + o.qty, 0);
-    const amt = of.reduce((s, o) => s + o.amount, 0);
-    const notSold = [...productInfo.entries()].filter(([n, v]) => v.cat === c && !soldNames.has(n)).length;
+    const qty = of.reduce((t, o) => t + o.qty, 0);
+    const amt = of.reduce((t, o) => t + o.amount, 0);
+    const notSold = catalogueEntries.filter(e => e.cat === c && !soldKeys.has(e.key)).length;
     return '<tr><td>' + esc(c) + '</td><td class="num">' + of.length + '</td><td class="num">' + qty + '</td><td class="num">' + money(amt) + '</td><td class="num">' + notSold + '</td></tr>';
   });
   $('cat-summary').innerHTML = sumRows.length ? '<table><tr><th>Category</th><th class="num">Products sold</th><th class="num">Qty</th><th class="num">Amount</th><th class="num">Not sold</th></tr>' + sumRows.join('') + '</table>' : '<div class="empty">No categories yet.</div>';
 
   const q = $('search').value.trim().toLowerCase();
   const match = n => !q || n.toLowerCase().includes(q);
-  const inCat = (cat) => !catFilter || cat === catFilter;
+  const inCat = c => !catFilter || c === catFilter;
   const soldF = sold.filter(o => inCat(o.cat));
+  const notSoldF = catalogueEntries.filter(e => !soldKeys.has(e.key) && inCat(e.cat));
 
   $('c-bills').textContent = new Set(lines.map(l => l.billId)).size;
-  $('c-qty').textContent = soldF.reduce((s, o) => s + o.qty, 0);
-  $('c-amount').textContent = money(soldF.reduce((s, o) => s + o.amount, 0));
-  const notSoldF = catalogueNames.filter(n => !soldNames.has(n) && inCat((productInfo.get(n) || {}).cat));
+  $('c-qty').textContent = soldF.reduce((t, o) => t + o.qty, 0);
+  $('c-amount').textContent = money(soldF.reduce((t, o) => t + o.amount, 0));
   $('c-slow').textContent = notSoldF.length;
 
-  // Product detail cards (photo + numbers) when a product name is typed in the search box
-  const detailNames = q ? [...new Set([...soldNames, ...productInfo.keys()])].filter(n => n.toLowerCase().includes(q)).sort().slice(0, 3) : [];
-  $('detail').innerHTML = detailNames.map(n => {
-    const info = productInfo.get(n) || {};
-    const pe = byName.get(n);
-    const all = salesLines.filter(l => (l.name || '(unnamed)') === n);
-    const allQty = all.reduce((t, l) => t + (Number(l.qty) || 0), 0);
-    const allAmt = all.reduce((t, l) => t + (Number(l.amount) || 0), 0);
-    const lastAll = all.reduce((m, l) => ((l.date || '') > m ? (l.date || '') : m), '');
-    const img = info.photo
-      ? '<img src="' + esc(info.photo) + '" alt="' + esc(n) + '" style="width:120px;height:120px;object-fit:cover;border-radius:8px;border:1px solid #2a2a2a;">'
+  // Product detail cards when a name is typed in the search box
+  const detailEntries = q ? [...new Map([...catalogueEntries, ...sold.map(o => ({ key: o.key, name: o.name, cat: o.cat, photo: o.photo }))].map(e => [e.key, e])).values()]
+    .filter(e => e.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 3) : [];
+  $('detail').innerHTML = detailEntries.map(e => {
+    const pe = byKey.get(e.key);
+    let allQty = 0, allAmt = 0, lastAll = '';
+    salesLines.forEach(l => { if (keyOf(l) === e.key){ allQty += Number(l.qty) || 0; allAmt += Number(l.amount) || 0; if ((l.date || '') > lastAll) lastAll = l.date || ''; } });
+    const img = e.photo
+      ? '<img src="' + esc(e.photo) + '" alt="' + esc(e.name) + '" style="width:120px;height:120px;object-fit:cover;border-radius:8px;border:1px solid #2a2a2a;">'
       : '<div style="width:120px;height:120px;border:1px dashed #444;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#8a8a8a;font-size:12px;">No photo</div>';
     return '<div class="card" style="display:flex;gap:14px;align-items:center;margin:10px 0;">' + img +
-      '<div style="flex:1;min-width:0;"><div style="color:var(--gold);font-weight:700;font-size:17px;">' + esc(n) + '</div>' +
-      '<div style="color:var(--muted);font-size:13px;margin:2px 0 8px;">' + esc(info.cat || (pe && pe.cat) || 'No category') + '</div>' +
+      '<div style="flex:1;min-width:0;"><div style="color:var(--gold);font-weight:700;font-size:17px;">' + esc(e.name) + '</div>' +
+      '<div style="color:var(--muted);font-size:13px;margin:2px 0 8px;">' + esc(e.cat || 'No category') + '</div>' +
       '<div style="font-size:14px;line-height:1.7;">In this period: <b>' + (pe ? pe.qty : 0) + '</b> sold · ' + money(pe ? pe.amount : 0) + ' · ' + (pe ? pe.bills.size : 0) + ' bill(s)' +
       (pe && pe.last ? ' · last sold ' + dmy(pe.last) : ' · not sold in this period') + '<br>All time: <b>' + allQty + '</b> sold · ' + money(allAmt) + (lastAll ? ' · last sold ' + dmy(lastAll) : '') + '</div>' +
       '</div></div>';
@@ -406,15 +415,15 @@ function render(){
   // One block per category: best sellers, lowest sellers and slow movers
   const blockCats = catFilter ? [catFilter] : (cats.length ? cats : ['Other']);
   const tableOf = (head, rows) => '<table><tr>' + head + '</tr>' + rows + '</table>';
-  const saleRow = o => '<tr><td>' + photoOf(o.name) + esc(o.name) + '</td><td class="num">' + o.qty + '</td><td class="num">' + money(o.amount) + '</td><td class="num">' + o.bills.size + '</td><td>' + dmy(o.last) + '</td></tr>';
+  const saleRow = o => '<tr><td>' + photoTag(o.photo) + esc(o.name) + '</td><td class="num">' + o.qty + '</td><td class="num">' + money(o.amount) + '</td><td class="num">' + o.bills.size + '</td><td>' + dmy(o.last) + '</td></tr>';
   const saleHead = '<th>Product</th><th class="num">Qty</th><th class="num">Amount</th><th class="num">Bills</th><th>Last sold</th>';
   const blocks = blockCats.map(c => {
     const of = sold.filter(o => (o.cat || 'Other') === c && match(o.name));
     const best = [...of].sort((x, y) => sortBy === 'amount' ? (y.amount - x.amount) || (y.qty - x.qty) : (y.qty - x.qty) || (y.amount - x.amount)).slice(0, 5);
     const low = [...of].sort((x, y) => (x.qty - y.qty) || (x.amount - y.amount)).slice(0, 5);
-    const slow = [...productInfo.entries()].filter(([n, v]) => (v.cat || 'Other') === c && !soldNames.has(n) && match(n)).map(([n]) => n).sort();
-    const qty = of.reduce((t, o) => t + o.qty, 0);
-    const amt = of.reduce((t, o) => t + o.amount, 0);
+    const slow = catalogueEntries.filter(e => (e.cat || 'Other') === c && !soldKeys.has(e.key) && match(e.name));
+    const qty = sold.filter(o => (o.cat || 'Other') === c).reduce((t, o) => t + o.qty, 0);
+    const amt = sold.filter(o => (o.cat || 'Other') === c).reduce((t, o) => t + o.amount, 0);
     return '<div style="margin-bottom:26px;">' +
       '<h2 style="font-size:18px;">' + esc(c) + '</h2>' +
       '<div class="cards" style="margin-top:0;"><div class="card"><span>Items sold</span><b>' + qty + '</b></div><div class="card"><span>Sales</span><b>' + money(amt) + '</b></div><div class="card"><span>Not sold</span><b>' + slow.length + '</b></div></div>' +
@@ -423,7 +432,7 @@ function render(){
       '<h2>📉 Lowest sellers (sold, but only a little)</h2>' +
       (low.length ? tableOf(saleHead, low.map(saleRow).join('')) : '<div class="empty">Nothing sold.</div>') +
       '<h2>🐢 Slow movers — not sold in this period</h2>' +
-      (slow.length ? tableOf('<th>Product</th>', slow.slice(0, 100).map(n => '<tr><td>' + photoOf(n) + esc(n) + '</td></tr>').join('')) + (slow.length > 100 ? '<div class="empty">Showing 100 of ' + slow.length + '.</div>' : '') : '<div class="empty">Every product sold in this period.</div>') +
+      (slow.length ? tableOf('<th>Product</th>', slow.slice(0, 100).map(e => '<tr><td>' + photoTag(e.photo) + esc(e.name) + '</td></tr>').join('')) + (slow.length > 100 ? '<div class="empty">Showing 100 of ' + slow.length + '.</div>' : '') : '<div class="empty">Every product sold in this period.</div>') +
       '</div>';
   });
   $('cat-blocks').innerHTML = blocks.length ? blocks.join('') : '<div class="empty">No products yet.</div>';
@@ -477,7 +486,7 @@ async function writeSalesLines(bills){
     billsInMonth.forEach(b => {
       (b.items || []).forEach(it => {
         const qty = Number(it.qty) || 0;
-        lines.push({ billId: b.id, invoiceNo: b.invoiceNo, date: b.date, name: it.name || '', size: it.size || '', catalogue: it.catalogue || '', qty, amount: Math.round(qty * (Number(it.rate) || 0) * 100) / 100, customer: b.customerName || '' });
+        lines.push({ billId: b.id, invoiceNo: b.invoiceNo, date: b.date, pid: it.pid || '', name: it.name || '', size: it.size || '', catalogue: it.catalogue || '', qty, amount: Math.round(qty * (Number(it.rate) || 0) * 100) / 100, customer: b.customerName || '' });
       });
     });
     await storage.set(key, JSON.stringify(lines));
