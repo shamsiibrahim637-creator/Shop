@@ -2477,6 +2477,32 @@ function storePendingSaves(){
   catch (e) { console.error('Could not keep a local copy of pending bills:', e); }
 }
 
+// ---- Sales log: one line per item per bill, stored by month ("sales-2026-12").
+// Unlike Bill History, these lines are never auto-deleted, so sales reports keep full history.
+// Writing the same bill again replaces its lines, so retries and edits never double-count. ----
+function salesKeyFor(date){ return 'sales-' + String(date || todayStr()).slice(0, 7); }
+async function writeSalesLines(jobs){
+  const byMonth = new Map();
+  jobs.forEach(job => {
+    const b = job.bill;
+    const key = salesKeyFor(b.date);
+    if (!byMonth.has(key)) byMonth.set(key, []);
+    byMonth.get(key).push(b);
+  });
+  for (const [key, billsInMonth] of byMonth){
+    const r = await storage.get(key);
+    let lines = r && r.value ? JSON.parse(r.value) : [];
+    const ids = new Set(billsInMonth.map(b => b.id));
+    lines = lines.filter(l => !ids.has(l.billId));
+    billsInMonth.forEach(b => {
+      (b.items || []).forEach(it => {
+        const qty = Number(it.qty) || 0;
+        lines.push({ billId: b.id, invoiceNo: b.invoiceNo, date: b.date, name: it.name || '', size: it.size || '', qty, amount: Math.round(qty * (Number(it.rate) || 0) * 100) / 100, customer: b.customerName || '' });
+      });
+    });
+    await storage.set(key, JSON.stringify(lines));
+  }
+}
 async function syncPendingSaves(){
   if (syncRunning) return syncRunning;
   if (!pendingSaves.length) return;
@@ -2506,6 +2532,7 @@ async function syncPendingSaves(){
       list = await stripBillPhotos(list);
 
       const writes = [storage.set('all-bills', JSON.stringify(list))];
+      writes.push(writeSalesLines(snapshot)); // sales log: one line per item, kept by month
       if (counterNo){
         const cur = await getNextInvoiceNo();
         writes.push(storage.set('invoice-counter', String(Math.max(counterNo, cur))));
