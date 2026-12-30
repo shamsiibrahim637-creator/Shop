@@ -276,30 +276,34 @@ function money(n){ return '₹' + (Math.round(Number(n) * 100) / 100).toLocaleSt
 function dmy(s){ const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? m[3] + '/' + m[2] + '/' + m[1] : (s || ''); }
 
 async function loadData(){
-  $('status').textContent = '⏳ Loading sales and products…';
-  const rows = await storage.listByPrefix('sales-');
+  $('status').textContent = '⏳ Reading the sales log…';
+  const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' took too long')), ms))]);
+  const rows = await withTimeout(storage.listByPrefix('sales-'), 25000, 'Reading the sales log');
   salesLines = [];
   rows.forEach(r => { try { const arr = JSON.parse(r.value); if (Array.isArray(arr)) salesLines.push(...arr); } catch (e) {} });
+  $('status').textContent = '⏳ Reading products… (' + salesLines.length + ' sale lines found)';
 
   // Every product name in the catalogue (including ones with no sales yet), named the same way the Billing app names them
   const names = new Set();
-  const listR = await catalogueStore.get('catalogue-list');
+  const listR = await withTimeout(catalogueStore.get('catalogue-list'), 25000, 'Reading the catalogue list');
   const cats = listR && listR.value ? JSON.parse(listR.value) : [];
-  for (const cat of cats){
-    const idxR = await catalogueStore.get('index:' + cat.id);
+  const perCat = await Promise.all(cats.map(async cat => {
+    const idxR = await catalogueStore.get('index:' + cat.id).catch(() => null);
     const ids = idxR && idxR.value ? JSON.parse(idxR.value) : [];
-    for (const id of ids){
-      const r = await catalogueStore.get('item:' + cat.id + ':' + id).catch(() => null);
-      if (!r || !r.value) continue;
-      let item; try { item = JSON.parse(r.value); } catch (e) { continue; }
-      if (!item || !item.name) continue;
-      const types = Array.isArray(item.types) ? item.types.filter(t => t && t.name) : [];
-      names.add(item.name + (types.length && item.mainTypeName ? ' ' + item.mainTypeName : ''));
-      types.forEach(t => names.add(item.name + ' ' + t.name));
-    }
-  }
+    return Promise.all(ids.map(id => catalogueStore.get('item:' + cat.id + ':' + id).catch(() => null)));
+  }));
+  perCat.flat().forEach(r => {
+    if (!r || !r.value) return;
+    let item; try { item = JSON.parse(r.value); } catch (e) { return; }
+    if (!item || !item.name) return;
+    const types = Array.isArray(item.types) ? item.types.filter(t => t && t.name) : [];
+    names.add(item.name + (types.length && item.mainTypeName ? ' ' + item.mainTypeName : ''));
+    types.forEach(t => names.add(item.name + ' ' + t.name));
+  });
   catalogueNames = [...names].sort();
-  $('status').textContent = '';
+  $('status').textContent = salesLines.length
+    ? ''
+    : 'No sales recorded yet. Sales are logged when you save a bill in the Billing app (bills saved before the sales log was added are not included).';
 }
 
 function render(){
@@ -358,7 +362,7 @@ async function start(){
   if (!unlocked){ $('lock').style.display = ''; return; }
   $('app').style.display = '';
   try { await loadData(); render(); }
-  catch (err){ console.error(err); $('status').textContent = '⚠️ Could not load. Check the internet and tap Refresh.'; }
+  catch (err){ console.error(err); $('status').textContent = '⚠️ ' + (err && err.message ? err.message : 'Could not load') + '. Check the internet and tap Refresh.'; }
 }
 
 $('period').addEventListener('change', render);
