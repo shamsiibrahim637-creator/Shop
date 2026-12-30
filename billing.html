@@ -2497,7 +2497,7 @@ async function writeSalesLines(jobs){
     billsInMonth.forEach(b => {
       (b.items || []).forEach(it => {
         const qty = Number(it.qty) || 0;
-        lines.push({ billId: b.id, invoiceNo: b.invoiceNo, date: b.date, name: it.name || '', size: it.size || '', qty, amount: Math.round(qty * (Number(it.rate) || 0) * 100) / 100, customer: b.customerName || '' });
+        lines.push({ billId: b.id, invoiceNo: b.invoiceNo, date: b.date, name: it.name || '', size: it.size || '', catalogue: it.catalogue || '', qty, amount: Math.round(qty * (Number(it.rate) || 0) * 100) / 100, customer: b.customerName || '' });
       });
     });
     await storage.set(key, JSON.stringify(lines));
