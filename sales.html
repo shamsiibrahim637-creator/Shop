@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#050505">
+<title>Sales Report</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📊</text></svg>">
+<script src="https://www.gstatic.com/firebasejs/10.13.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.1/firebase-firestore-compat.js"></script>
+<style>
+  :root { --gold:#f0c341; --brass:#c9a227; --bg:#0b0b0b; --panel:#151515; --line:#2a2a2a; --muted:#8a8a8a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:#f2f2f2; font-family: Arial, sans-serif; font-size:15px; }
+  header { padding:14px 16px; border-bottom:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+  header h1 { font-size:20px; margin:0; color:var(--gold); }
+  main { padding:14px 16px 40px; max-width:900px; margin:0 auto; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0; }
+  select, input[type=search], button { background:#1d1d1d; color:#f2f2f2; border:1px solid var(--brass); border-radius:6px; padding:9px 10px; font-size:14px; }
+  input[type=search] { flex:1; min-width:180px; }
+  button { cursor:pointer; }
+  button.on { background:var(--gold); color:#111; font-weight:700; }
+  .cards { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px,1fr)); gap:10px; margin:12px 0; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  .card b { display:block; font-size:20px; color:var(--gold); margin-top:4px; }
+  .card span { color:var(--muted); font-size:12px; }
+  h2 { font-size:16px; color:var(--gold); margin:22px 0 8px; }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  th, td { padding:9px 10px; text-align:left; border-bottom:1px solid var(--line); font-size:14px; }
+  th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; }
+  td.num, th.num { text-align:right; }
+  .empty { color:var(--muted); padding:12px 0; }
+  #status { color:var(--brass); font-weight:600; min-height:20px; }
+  .lock { padding:30px 16px; text-align:center; color:var(--muted); }
+  .lock a { color:var(--gold); }
+</style>
+</head>
+<body>
+<header>
+  <h1>📊 Sales Report</h1>
+  <button type="button" id="refresh-btn">↻ Refresh</button>
+</header>
+<main>
+  <div id="lock" class="lock" style="display:none">
+    Open the <a href="billing.html">Billing app</a> and unlock it with your PIN first, then come back here.
+  </div>
+  <div id="app" style="display:none">
+    <div class="row">
+      <select id="period">
+        <option value="7">Last 7 days</option>
+        <option value="30" selected>Last 30 days</option>
+        <option value="month">This month</option>
+        <option value="all">All time</option>
+      </select>
+      <button type="button" id="sort-qty" class="on">Sort: quantity</button>
+      <button type="button" id="sort-amount">Sort: amount</button>
+    </div>
+    <div class="row"><input type="search" id="search" placeholder="Search a product name…"></div>
+    <div id="status"></div>
+    <div class="cards">
+      <div class="card"><span>Bills</span><b id="c-bills">0</b></div>
+      <div class="card"><span>Items sold</span><b id="c-qty">0</b></div>
+      <div class="card"><span>Total sales</span><b id="c-amount">₹0</b></div>
+      <div class="card"><span>Products not sold</span><b id="c-slow">0</b></div>
+    </div>
+    <h2>🏆 Best sellers</h2>
+    <div id="best"></div>
+    <h2>🐢 Slow movers — not sold in this period</h2>
+    <div id="slow"></div>
+    <h2>📉 Lowest sellers (sold, but only a little)</h2>
+    <div id="low"></div>
+  </div>
+</main>
+
+<script>
+// ---- Firebase init (shared across all three apps for live cross-device sync) ----
+const firebaseConfig = {
+  apiKey: "AIzaSyCAhRZkey-RTg2Xn_73EUCtd6dODXCUMHU",
+  authDomain: "shopsync-5eacc.firebaseapp.com",
+  projectId: "shopsync-5eacc",
+  storageBucket: "shopsync-5eacc.firebasestorage.app",
+  messagingSenderId: "751907155720",
+  appId: "1:751907155720:web:e81466b303562c70fc06bd"
+};
+window.__firebaseReady = false;
+try {
+  firebase.initializeApp(firebaseConfig);
+  window.__db = firebase.firestore();
+  // Keep a copy on the phone (only possible on a real web address) — faster
+  // repeat opens and it keeps working on a weak signal.
+  if (location.protocol === 'https:'){
+    window.__db.enablePersistence({ synchronizeTabs: true }).catch(err => console.warn('Offline copy not enabled:', err && err.code));
+  }
+  window.__firebaseReady = true;
+} catch (err) {
+  console.error('Firebase init failed:', err);
+}
+
+// ---- Shared cloud storage layer (Firestore), used by all three apps ------
+// Every app already talks to `storage.get/set/delete(key[, value])` exactly
+// like it did with IndexedDB — only the plumbing underneath changes.
+//
+// A single bill/purchase/catalogue-item list is saved as ONE JSON string
+// under one key (e.g. "all-bills"). Firestore caps a single document at
+// ~1MB, and that blob only grows over time as the shop's history builds up
+// — so instead of trying to keep photos small enough to always fit in one
+// document (which is what silently broke last time once the data grew),
+// large values are transparently split across several small "chunk"
+// documents and reassembled on read. This means saving can't silently fail
+// just because the data got big.
+const FIRESTORE_CHUNK_SIZE = 900000; // chars per chunk, safely under the ~1MB doc cap
+
+function makeFirestoreStorage(collectionName){
+  function coll(){ return window.__db.collection(collectionName); }
+  function safeId(key){ return String(key).replace(/\//g, '_SLASH_'); }
+  function chunkId(key, i){ return safeId(key) + '__chunk' + i; }
+
+  return {
+    async get(key){
+      const snap = await coll().doc(safeId(key)).get();
+      if (!snap.exists) return null;
+      const data = snap.data();
+      if (!data.chunked) return { key, value: data.value };
+      const n = data.chunkCount || 0;
+      const parts = await Promise.all(
+        Array.from({ length: n }, (_, i) => coll().doc(chunkId(key, i)).get())
+      );
+      return { key, value: parts.map(p => (p.exists ? p.data().part : '')).join('') };
+    },
+    async set(key, value){
+      let prevChunkCount = 0;
+      try {
+        const prevSnap = await coll().doc(safeId(key)).get();
+        if (prevSnap.exists && prevSnap.data().chunked) prevChunkCount = prevSnap.data().chunkCount || 0;
+      } catch (e) { /* no previous doc — nothing to clean up */ }
+
+      const str = String(value);
+      if (str.length <= FIRESTORE_CHUNK_SIZE){
+        await coll().doc(safeId(key)).set({ chunked: false, value: str, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        if (prevChunkCount > 0){
+          await Promise.all(Array.from({ length: prevChunkCount }, (_, i) => coll().doc(chunkId(key, i)).delete().catch(() => {})));
+        }
+        return { key, value: str };
+      }
+
+      const chunks = [];
+      for (let i = 0; i < str.length; i += FIRESTORE_CHUNK_SIZE) chunks.push(str.slice(i, i + FIRESTORE_CHUNK_SIZE));
+      await Promise.all(chunks.map((part, i) => coll().doc(chunkId(key, i)).set({ part })));
+      await coll().doc(safeId(key)).set({ chunked: true, chunkCount: chunks.length, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      if (prevChunkCount > chunks.length){
+        await Promise.all(Array.from({ length: prevChunkCount - chunks.length }, (_, i) =>
+          coll().doc(chunkId(key, chunks.length + i)).delete().catch(() => {})
+        ));
+      }
+      return { key, value: str };
+    },
+    async delete(key){
+      try {
+        const snap = await coll().doc(safeId(key)).get();
+        if (snap.exists && snap.data().chunked){
+          const n = snap.data().chunkCount || 0;
+          await Promise.all(Array.from({ length: n }, (_, i) => coll().doc(chunkId(key, i)).delete().catch(() => {})));
+        }
+      } catch (e) { /* ignore — still try deleting the manifest below */ }
+      await coll().doc(safeId(key)).delete();
+      return { key, deleted: true };
+    },
+    async list(prefix){
+      return { keys: [] }; // not used by any app — kept only for interface compatibility
+    },
+    // Recovery helper: every saved value whose key starts with `prefix`
+    // (e.g. all products saved under one catalogue, even ones that have
+    // dropped out of its product list). Reassembles chunked values.
+    async listByPrefix(prefix){
+      const FP = firebase.firestore.FieldPath.documentId();
+      const start = safeId(prefix);
+      const snap = await coll().where(FP, '>=', start).where(FP, '<', start + '\uf8ff').get();
+      const out = [];
+      for (const d of snap.docs){
+        if (d.id.indexOf('__chunk') !== -1) continue;
+        const key = d.id.replace(/_SLASH_/g, '/');
+        const data = d.data() || {};
+        let value = null;
+        if (!data.chunked) value = data.value;
+        else { const r = await this.get(key); value = r ? r.value : null; }
+        if (value != null) out.push({ key, value });
+      }
+      return out;
+    },
+    // Bulk write for imports: writing hundreds of items one at a time (each
+    // a separate get-then-set round trip) is what actually broke large
+    // imports before — on a slow connection it can take so long the person
+    // assumes it's done and leaves the page, so only the first few items
+    // ever get saved. This uses Firestore's batch write instead, splitting
+    // batches by BOTH item count (max 400, Firestore's own per-batch limit)
+    // AND total data size (max ~8MB, safely under Firestore's ~10MB
+    // per-request cap) — photos mean a batch can hit the size limit long
+    // before it hits the count limit. Any single value still too big for
+    // one chunk falls back to the normal chunked set() afterwards.
+    async setMany(pairs){
+      const MAX_BATCH_OPS = 400;
+      const MAX_BATCH_BYTES = 8000000;
+      const overflow = [];
+      let batch = window.__db.batch();
+      let opsInBatch = 0;
+      let bytesInBatch = 0;
+
+      for (const [key, value] of pairs){
+        const str = String(value);
+        if (str.length > FIRESTORE_CHUNK_SIZE){ overflow.push([key, value]); continue; }
+
+        if (opsInBatch > 0 && (opsInBatch >= MAX_BATCH_OPS || bytesInBatch + str.length > MAX_BATCH_BYTES)){
+          await batch.commit();
+          batch = window.__db.batch();
+          opsInBatch = 0;
+          bytesInBatch = 0;
+        }
+
+        batch.set(coll().doc(safeId(key)), { chunked: false, value: str, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        opsInBatch++;
+        bytesInBatch += str.length;
+      }
+      if (opsInBatch > 0) await batch.commit();
+
+      for (const [key, value] of overflow){
+        await this.set(key, value);
+      }
+    },
+    async getAllEntries(){ return this.listByPrefix(''); },
+    // Deletes everything in this collection except keepKeys.
+    async clearAll(keepKeys){
+      const keep = new Set(keepKeys || []);
+      const all = await this.listByPrefix('');
+      await Promise.all(all.filter(r => !keep.has(r.key)).map(r => this.delete(r.key).catch(() => null)));
+    },
+    // Real-time: cb(value) fires immediately with the current value, then
+    // again every time this key changes on any device. Returns an unsubscribe
+    // function.
+    onChange(key, cb){
+      return coll().doc(safeId(key)).onSnapshot(async (snap) => {
+        if (!snap.exists){ cb(null); return; }
+        const data = snap.data();
+        if (!data.chunked){ cb(data.value); return; }
+        const n = data.chunkCount || 0;
+        try {
+          const parts = await Promise.all(Array.from({ length: n }, (_, i) => coll().doc(chunkId(key, i)).get()));
+          cb(parts.map(p => (p.exists ? p.data().part : '')).join(''));
+        } catch (e) { console.error('Live update failed for', key, e); }
+      }, (err) => console.error('Live sync error for', key, err));
+    }
+  };
+}
+function makeLocalStorage(name){ return makeFirestoreStorage(name); }
+</script>
+<script>
+(function(){
+const LOCK_KEY = 'shopapp-unlocked-with'; // set by the Billing app when its PIN is entered
+const storage = makeLocalStorage('billing_kv');       // bills, saved as sales-YYYY-MM lines
+const catalogueStore = makeFirestoreStorage('catalogue_kv'); // products
+const $ = id => document.getElementById(id);
+
+let salesLines = [];
+let catalogueNames = [];
+let sortBy = 'qty';
+
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function fmtDay(d){ return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+function todayStr(){ return fmtDay(new Date()); }
+function periodStart(){
+  const p = $('period').value;
+  if (p === 'all') return '';
+  if (p === 'month'){ const d = new Date(); return fmtDay(new Date(d.getFullYear(), d.getMonth(), 1)); }
+  const d = new Date(); d.setDate(d.getDate() - (Number(p) - 1)); return fmtDay(d);
+}
+function money(n){ return '₹' + (Math.round(Number(n) * 100) / 100).toLocaleString('en-IN'); }
+function dmy(s){ const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? m[3] + '/' + m[2] + '/' + m[1] : (s || ''); }
+
+async function loadData(){
+  $('status').textContent = '⏳ Loading sales and products…';
+  const rows = await storage.listByPrefix('sales-');
+  salesLines = [];
+  rows.forEach(r => { try { const arr = JSON.parse(r.value); if (Array.isArray(arr)) salesLines.push(...arr); } catch (e) {} });
+
+  // Every product name in the catalogue (including ones with no sales yet), named the same way the Billing app names them
+  const names = new Set();
+  const listR = await catalogueStore.get('catalogue-list');
+  const cats = listR && listR.value ? JSON.parse(listR.value) : [];
+  for (const cat of cats){
+    const idxR = await catalogueStore.get('index:' + cat.id);
+    const ids = idxR && idxR.value ? JSON.parse(idxR.value) : [];
+    for (const id of ids){
+      const r = await catalogueStore.get('item:' + cat.id + ':' + id).catch(() => null);
+      if (!r || !r.value) continue;
+      let item; try { item = JSON.parse(r.value); } catch (e) { continue; }
+      if (!item || !item.name) continue;
+      const types = Array.isArray(item.types) ? item.types.filter(t => t && t.name) : [];
+      names.add(item.name + (types.length && item.mainTypeName ? ' ' + item.mainTypeName : ''));
+      types.forEach(t => names.add(item.name + ' ' + t.name));
+    }
+  }
+  catalogueNames = [...names].sort();
+  $('status').textContent = '';
+}
+
+function render(){
+  const start = periodStart();
+  const today = todayStr();
+  const lines = salesLines.filter(l => (!start || (l.date || '') >= start) && (l.date || '') <= today);
+
+  const byName = new Map();
+  lines.forEach(l => {
+    const k = l.name || '(unnamed)';
+    const o = byName.get(k) || { name: k, qty: 0, amount: 0, bills: new Set(), last: '' };
+    o.qty += Number(l.qty) || 0;
+    o.amount += Number(l.amount) || 0;
+    o.bills.add(l.billId);
+    if ((l.date || '') > o.last) o.last = l.date || '';
+    byName.set(k, o);
+  });
+  const sold = [...byName.values()];
+  const q = $('search').value.trim().toLowerCase();
+  const match = n => !q || n.toLowerCase().includes(q);
+
+  $('c-bills').textContent = new Set(lines.map(l => l.billId)).size;
+  $('c-qty').textContent = sold.reduce((s, o) => s + o.qty, 0);
+  $('c-amount').textContent = money(sold.reduce((s, o) => s + o.amount, 0));
+  const notSold = catalogueNames.filter(n => !byName.has(n));
+  $('c-slow').textContent = notSold.length;
+
+  // Best sellers
+  const ranked = sold.filter(o => match(o.name)).sort((a, b) => sortBy === 'amount' ? (b.amount - a.amount) || (b.qty - a.qty) : (b.qty - a.qty) || (b.amount - a.amount));
+  $('best').innerHTML = ranked.length ? '<table><tr><th>Product</th><th class="num">Qty</th><th class="num">Amount</th><th class="num">Bills</th><th>Last sold</th></tr>' +
+    ranked.slice(0, 30).map(o => '<tr><td>' + esc(o.name) + '</td><td class="num">' + o.qty + '</td><td class="num">' + money(o.amount) + '</td><td class="num">' + o.bills.size + '</td><td>' + dmy(o.last) + '</td></tr>').join('') +
+    '</table>' : '<div class="empty">No sales in this period.</div>';
+
+  // Slow movers: in the catalogue, nothing sold in this period
+  const slow = notSold.filter(match);
+  $('slow').innerHTML = slow.length ? '<table><tr><th>Product</th></tr>' + slow.slice(0, 200).map(n => '<tr><td>' + esc(n) + '</td></tr>').join('') + '</table>' +
+    (slow.length > 200 ? '<div class="empty">Showing 200 of ' + slow.length + '.</div>' : '') : '<div class="empty">Every product sold in this period.</div>';
+
+  // Lowest sellers among those that did sell
+  const low = [...sold].filter(o => match(o.name)).sort((a, b) => (a.qty - b.qty) || (a.amount - b.amount)).slice(0, 10);
+  $('low').innerHTML = low.length ? '<table><tr><th>Product</th><th class="num">Qty</th><th class="num">Amount</th><th>Last sold</th></tr>' +
+    low.map(o => '<tr><td>' + esc(o.name) + '</td><td class="num">' + o.qty + '</td><td class="num">' + money(o.amount) + '</td><td>' + dmy(o.last) + '</td></tr>').join('') +
+    '</table>' : '<div class="empty">Nothing to show.</div>';
+}
+
+function setSort(s){
+  sortBy = s;
+  $('sort-qty').classList.toggle('on', s === 'qty');
+  $('sort-amount').classList.toggle('on', s === 'amount');
+  render();
+}
+
+async function start(){
+  let unlocked = false;
+  try { unlocked = !!localStorage.getItem(LOCK_KEY); } catch (e) {}
+  if (!unlocked){ $('lock').style.display = ''; return; }
+  $('app').style.display = '';
+  try { await loadData(); render(); }
+  catch (err){ console.error(err); $('status').textContent = '⚠️ Could not load. Check the internet and tap Refresh.'; }
+}
+
+$('period').addEventListener('change', render);
+$('search').addEventListener('input', render);
+$('sort-qty').addEventListener('click', () => setSort('qty'));
+$('sort-amount').addEventListener('click', () => setSort('amount'));
+$('refresh-btn').addEventListener('click', async () => {
+  try { await loadData(); render(); } catch (err){ console.error(err); $('status').textContent = '⚠️ Could not refresh.'; }
+});
+start();
+})();
+</script>
+</body>
+</html>
