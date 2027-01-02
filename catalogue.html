@@ -3959,7 +3959,12 @@ function renderGrid(){
       })
     : items;
   if (stockOnly){
-    displayItems = displayItems.filter(item => item.outOfStock);
+    // Show a product here if it is completely out, or if any of its sizes (including sizes of its types) is out
+    displayItems = displayItems.filter(item =>
+      item.outOfStock ||
+      (item.variations || []).some(v => v.outOfStock) ||
+      itemTypes(item).some(t => (t.variations || []).some(v => v.outOfStock))
+    );
   }
   const isFiltering = isSearching || stockOnly;
 
