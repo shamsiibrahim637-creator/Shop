@@ -2395,11 +2395,12 @@ function migrateOldBillPhotos(){
   billMigrationPromise = (async () => {
     try {
       if (!bills.some(b => (b.items || []).some(i => i.photo && String(i.photo).startsWith('data:')))) return;
-      await stripBillPhotos(bills); // uploads each distinct photo once
-      // Re-strip the very latest list (another phone may have added a bill
-      // while photos uploaded) — photos are already known now, so it's instant.
-      bills = await stripBillPhotos(bills);
-      await storage.set('all-bills', JSON.stringify(bills));
+      // Work on the latest cloud list (another phone may have added bills), never on this phone's copy.
+      const latest = await freshBills();
+      await stripBillPhotos(latest); // uploads each distinct photo once
+      const converted = await stripBillPhotos(await freshBills()); // photos are already known now, so it's instant
+      await storage.set('all-bills', JSON.stringify(converted));
+      bills = converted;
     } catch (e) {
       console.error('Bill photo conversion will retry next time:', e);
     } finally {
@@ -2457,6 +2458,16 @@ let billSaving = false;
 async function freshBills(){
   const r = await storage.get('all-bills');
   return r && r.value ? JSON.parse(r.value) : [];
+}
+// Change ONE bill on the latest cloud list, so a stale copy on this phone can never wipe out newer bills.
+async function changeOneBill(id, change){
+  const latest = await freshBills();
+  const b = latest.find(x => x.id === id);
+  if (!b) return false;
+  change(b);
+  await storage.set('all-bills', JSON.stringify(latest));
+  bills = latest;
+  return true;
 }
 let lastSavedMadeBy = null;
 // ---- Fast save: the bill appears at once on this phone, then syncs to the cloud in the background ----
@@ -3508,10 +3519,7 @@ function renderBillsList(){
   document.querySelectorAll('.toggle-paid-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
       const id = Number(btn.getAttribute('data-id'));
-      const bill = bills.find(b => b.id === id);
-      if (!bill) return;
-      bill.paid = !bill.paid;
-      await storage.set('all-bills', JSON.stringify(bills));
+      await changeOneBill(id, b => { b.paid = !b.paid; });
       renderBillsList();
     });
   });
@@ -3519,10 +3527,7 @@ function renderBillsList(){
   document.querySelectorAll('.toggle-dispatched-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
       const id = Number(btn.getAttribute('data-id'));
-      const bill = bills.find(b => b.id === id);
-      if (!bill) return;
-      bill.dispatched = !bill.dispatched;
-      await storage.set('all-bills', JSON.stringify(bills));
+      await changeOneBill(id, b => { b.dispatched = !b.dispatched; });
       renderBillsList();
     });
   });
